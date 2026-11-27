@@ -612,6 +612,7 @@ function renderPlan(){
     <div class="toolbar">
       <div class="seg" style="width:9em"><button data-act="pview" data-v="list" class="${state.planView!=='month'?'on':''}">一覧</button><button data-act="pview" data-v="month" class="${state.planView==='month'?'on':''}">月</button></div>
       <span class="sp"></span>
+      <button data-act="aiweek">🤖 自動作成</button>
       <button data-act="hints">💡 ヒント</button>
     </div>`;
   if (state.planView === 'month') { $('#main').innerHTML = top + renderMonth(byDate, today); return; }
@@ -714,6 +715,7 @@ function openHints(){
   const combo = [pickOne('主菜'), pickOne('副菜'), pickOne('汁物')].filter(Boolean);
   const btn = (r, sub) => `<div class="mrow"><span class="sp"><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><br><span class="hint">${esc(sub)}</span></span><button class="small primary" data-use="${esc(r.name)}">献立に入れる</button></div>`;
   const M = openModal(`${mhead('💡 献立のヒント')}<div class="mbody">
+    <button class="primary" data-aisug style="width:100%;margin-bottom:10px">🤖 Geminiに在庫から料理を提案してもらう</button>
     ${soonPs.length ? `<div class="notice warn">期限が近い食材：${soonPs.map(p => `${esc(p.name)}（${esc(expLabel(p.exp))}）`).join('、')}</div>` : ''}
     <h3 style="font-size:15px;margin:6px 0">🧊 在庫で作れる料理</h3>
     ${canMake.map(x => btn(x.r, x.miss.length ? `足りない：${x.miss.join('・')}` : '在庫でそろいます')).join('') || '<div class="hint">在庫を登録すると、作れる料理が出ます。</div>'}
@@ -722,6 +724,7 @@ function openHints(){
     ${notRecent.length ? `<h3 style="font-size:15px;margin:16px 0 6px">🕰 しばらく作っていない料理</h3>${notRecent.map(r => btn(r, `前回：${md(parseYmd(lm[r.name]))}（${daysBetween(lm[r.name], t)}日前）`)).join('')}` : ''}
   </div>`);
   M.el.addEventListener('click', e => {
+    if (e.target.closest('[data-aisug]')) { M.close(); openAiSuggest(); return; }
     const b = e.target.closest('[data-use]'); if (!b) return;
     M.close();
     datePrompt(`「${b.dataset.use}」を献立に入れる`, t, '夜', '次へ', (d, s) => openEditor(null, { date:d, slot:s, recipe:b.dataset.use }));
@@ -756,7 +759,7 @@ function openEditor(meal, opt={}){
         <div class="box2 edImp" hidden>
           <div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div>
           <textarea class="edImpTxt" rows="5" placeholder="玉ねぎ　1/2個&#10;豚バラ肉　200g&#10;醤油　大さじ2&#10;塩　少々"></textarea>
-          <div class="inl"><button class="primary small edImpGo">取り込む</button><button class="small edImpX">閉じる</button></div>
+          <div class="inl"><button class="primary small edImpGo">取り込む</button>${aiImportButtons()}<button class="small edImpX">閉じる</button></div>
         </div>
       </div>
       <label class="lbl">メモ（作り方・レシピのURLなど）</label>
@@ -792,7 +795,9 @@ function openEditor(meal, opt={}){
       + list.map(r => `<button data-r="${esc(r.name)}" class="${r.fav?'fav':''}">${esc(r.name)}</button>`).join('');
   }
   function renderCombo(){
-    const r = getRecipe(nameIn.value.trim());
+    const nm = nameIn.value.trim();
+    const r = getRecipe(nm);
+    if (!r && nm && !ed.items.some(i => i.name.trim())) { comboEl.innerHTML = `<button class="small" data-aiings>🤖 「${esc(nm)}」の材料をGeminiで作る</button>`; return; }
     if (!r || !['主菜','主食'].includes(r.type)) { comboEl.innerHTML = ''; return; }
     const sameDay = new Set(state.meals.filter(m => m.date === dateIn.value).map(m => m.name));
     const pick = type => sortedRecipes().filter(x => x.type === type && !sameDay.has(x.name))
@@ -804,11 +809,23 @@ function openEditor(meal, opt={}){
     const t = e.target.closest('[data-qt]'); if (t) { qtab = t.dataset.qt; renderQuick(); return; }
     const b = e.target.closest('[data-r]'); if (b) applyRecipe(b.dataset.r);
   });
-  comboEl.addEventListener('click', e => {
+  comboEl.addEventListener('click', async e => {
+    if (e.target.closest('[data-aiings]')) {
+      const r = await aiRecipeFromName(nameIn.value.trim()); if (!r) return;
+      applyAi(r); return;
+    }
     const b = e.target.closest('[data-combo]'); if (!b) return;
     if (!doSave(true)) return;
     openEditor(null, { date: ed.date, slot: ed.slot, recipe: b.dataset.combo });
   });
+  function applyAi(r){
+    ed.name = r.name; nameIn.value = r.name; ed.kind = 'cook'; renderSeg();
+    ed.items = ed.items.filter(i => i.name.trim()).concat(clone(r.items));
+    if (!memoIn.value.trim() && r.memo) memoIn.value = r.memo;
+    if (r.type) state.recipeMeta[r.name] = { ...(state.recipeMeta[r.name] || {}), type: r.type, ...(state.recipeMeta[r.name]?.tags ? {} : { tags:['AI'] }) };
+    rows.render(); renderQuick(); renderLinks();
+    toast(`「${r.name}」の材料を入れました。量は自由に直せます`);
+  }
   function applyRecipe(name){
     const r = getRecipe(name); if (!r) return;
     ed.name = name; nameIn.value = name; ed.kind = 'cook'; renderSeg();
@@ -880,7 +897,12 @@ function openEditor(meal, opt={}){
       save(); render(); toast('残り物を追加しました（材料は数えません）');
     }));
   }
-  if (opt.recipe) applyRecipe(opt.recipe);
+  bindAiImport(impBox, () => $('.edImpTxt', root).value, items => {
+    ed.items = ed.items.filter(i => i.name.trim()).concat(items);
+    $('.edImpTxt', root).value = ''; impBox.hidden = true; rows.render(); renderQuick(); toast(`${items.length}件の材料を取り込みました`);
+  });
+  if (opt.ai) applyAi(opt.ai);
+  else if (opt.recipe) applyRecipe(opt.recipe);
   else if (isNew) setTimeout(() => nameIn.focus(), 60);
 }
 
@@ -922,11 +944,11 @@ function renderPantry(){
     <div class="card">
       <div class="addbar"><input id="pName" placeholder="家にある食材を追加"><button class="amt empty" id="pAmt">量</button><button class="primary" id="pAdd">追加</button></div>
       ${freq.length ? `<div class="freq"><span class="hint" style="align-self:center">よく買う物：</span>${freq.map(n => `<button data-act="pfreq" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
-      <div class="inl"><button class="small" id="pBulkBtn">📋 まとめて登録</button></div>
+      <div class="inl"><button class="small" id="pBulkBtn">📋 まとめて登録</button><button class="small" data-act="aireceipt">📷 レシートから登録</button></div>
       <div class="box2" id="pBulk" hidden>
         <div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div>
         <textarea id="pBulkTxt" rows="4" placeholder="卵 10個、牛乳 1本、キャベツ 1個"></textarea>
-        <div class="inl"><button class="primary small" id="pBulkGo">登録する</button></div>
+        <div class="inl"><button class="primary small" id="pBulkGo">登録する</button>${aiImportButtons()}</div>
       </div>
     </div>
     <div class="tabs2" style="margin-top:10px">${['すべて', ...PLACES].map(pl => `<button data-act="pplace" data-pl="${pl}" class="${pl===place?'on':''}">${pl}（${cnt(pl)}）</button>`).join('')}</div>
@@ -957,6 +979,10 @@ function renderPantry(){
   amt.addEventListener('click', () => { pNew.name = canonName(inp.value); if (!pNew.unit) pNew.unit = defUnit(pNew.name); openPicker(pNew, upd); });
   $('#pAdd').addEventListener('click', commit);
   $('#pBulkBtn').addEventListener('click', () => { const b = $('#pBulk'); b.hidden = !b.hidden; if (!b.hidden) $('#pBulkTxt').focus(); });
+  bindAiImport($('#pBulk'), () => $('#pBulkTxt').value, items => {
+    for (const it of items) { addToPantry(it.name, it.qty, it.unit); bumpUsage(it.name); }
+    save(); render(); toast(`${items.length}品を在庫に登録しました`);
+  });
   $('#pBulkGo').addEventListener('click', () => {
     const got = parseText($('#pBulkTxt').value);
     if (!got.length) { toast('読み取れませんでした'); return; }
@@ -1125,7 +1151,7 @@ function renderShop(sh){
       <div class="seg">${[[1,'今日'],[3,'3日'],[7,'1週間'],[14,'2週間'],[0,'期間指定']].map(([d,l]) => `<button data-act="sdays" data-days="${d}" class="${state.shopDays===d?'on':''}">${l}</button>`).join('')}</div>
       ${state.shopDays === 0 ? `<div class="row2" style="width:100%"><input type="date" id="sFrom" value="${esc(state.shopFrom || todayStr())}"><input type="date" id="sTo" value="${esc(state.shopTo || ymd(addDays(today0(), 6)))}"></div>` : ''}
       <div class="shop-sum">${mdw(s)}${ymd(s) !== ymd(e) ? ' 〜 ' + mdw(e) : ''} の献立 <b>${sh.meals.length}品</b>${excluded ? `（${excluded}品は除外中）` : ''} ／ 残り <b style="color:var(--ng)">${remain}品</b>${priced ? ` ／ 合計の目安 <b class="money">${yen(total)}</b>` : ''}</div>
-      <div class="inl" style="width:100%;margin-top:0"><button class="small" data-act="sshare">📤 送る</button><button class="small" data-act="scopy">コピー</button></div>
+      <div class="inl" style="width:100%;margin-top:0"><button class="small" data-act="sshare">📤 送る</button><button class="small" data-act="scopy">コピー</button><button class="small" data-act="aireceipt">📷 レシート読み取り</button></div>
     </div>
     <div class="sect">
       <h3>買うもの <span class="desc">在庫に無い・足りない材料（売り場順）</span></h3>
@@ -1278,8 +1304,8 @@ function openRecipeEditor(name){
     <div class="lbl">タグ</div><div class="tagpick reTags"></div>
     <div class="inl"><input class="reTagIn" placeholder="新しいタグ" style="flex:1"><button class="small reTagAdd">追加</button></div>
     <div class="lbl">材料 ${r?.isPreset ? '<span class="hint">（ひな形は2人分です）</span>' : ''}</div><div class="reRows"></div>
-    <div class="inl"><button class="small reImpBtn">📋 文章から取り込み</button></div>
-    <div class="box2 reImp" hidden><div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div><textarea class="reImpTxt" rows="4"></textarea><div class="inl"><button class="primary small reImpGo">取り込む</button></div></div>
+    <div class="inl"><button class="small reImpBtn">📋 文章から取り込み</button><button class="small reAi">🤖 料理名から材料を作る</button></div>
+    <div class="box2 reImp" hidden><div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div><textarea class="reImpTxt" rows="4"></textarea><div class="inl"><button class="primary small reImpGo">取り込む</button>${aiImportButtons()}</div></div>
     <label class="lbl">メモ（作り方・URLなど）</label><textarea class="reMemo" rows="3"></textarea>
   </div><div class="mfoot"><span class="sp"></span><button data-close>キャンセル</button><button class="primary reSave">保存</button></div>`, { backdrop:false });
   const root = M.el;
@@ -1295,6 +1321,14 @@ function openRecipeEditor(name){
   $('.reTagAdd', root).addEventListener('click', () => { const t = $('.reTagIn', root).value.trim().replace(/^#/, ''); if (t && !ed.tags.includes(t)) ed.tags.push(t); $('.reTagIn', root).value = ''; drawSeg(); });
   const rows = ingredientRows($('.reRows', root), () => ed.items);
   $('.reImpBtn', root).addEventListener('click', () => { const b = $('.reImp', root); b.hidden = !b.hidden; });
+  bindAiImport($('.reImp', root), () => $('.reImpTxt', root).value, items => { ed.items = ed.items.filter(i => i.name.trim()).concat(items); $('.reImp', root).hidden = true; rows.render(); toast(`${items.length}件取り込みました`); });
+  $('.reAi', root).addEventListener('click', async () => {
+    const nm = $('.reName', root).value.trim(); if (!nm) { toast('先に料理名を入れてください'); return; }
+    const r = await aiRecipeFromName(nm); if (!r) return;
+    ed.items = ed.items.filter(i => i.name.trim()).concat(r.items); ed.type = r.type; drawSeg(); rows.render();
+    if (!$('.reMemo', root).value.trim()) $('.reMemo', root).value = r.memo;
+    toast('材料を入れました');
+  });
   $('.reImpGo', root).addEventListener('click', () => { const got = parseText($('.reImpTxt', root).value); if (!got.length) { toast('読み取れませんでした'); return; } ed.items = ed.items.filter(i => i.name.trim()).concat(got); $('.reImp', root).hidden = true; rows.render(); toast(`${got.length}件取り込みました`); });
   $('.reSave', root).addEventListener('click', () => {
     const nn = $('.reName', root).value.trim(); if (!nn) { toast('料理名を入れてください'); return; }
@@ -1325,7 +1359,7 @@ async function exportBackup(){
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   mark(); toast('バックアップを書き出しました');
 }
-function openSettings(){
+function openSettings(focusAi){
   const hidden = Object.keys(state.hiddenPresets);
   const lb = state.lastBackup ? `${md(new Date(state.lastBackup))}（${Math.max(0, Math.floor((Date.now() - new Date(state.lastBackup)) / 86400000))}日前）` : 'まだありません';
   const tLabel = t => t.type === 'meal' ? `献立：${t.data.name || '(名前なし)'}（${md(parseYmd(t.data.date))}）` : t.type === 'pantry' ? `在庫：${t.data.name}` : `料理：${t.data.name}`;
@@ -1340,12 +1374,15 @@ function openSettings(){
     <div class="lbl">ゴミ箱 <span class="hint">（削除してから30日間は戻せます）</span></div>
     ${state.trash.length ? `<div class="liblist">${state.trash.map(t => `<div class="libitem"><span>${esc(tLabel(t))}<br><small>${md(new Date(t.at))} に削除</small></span><button class="small" data-rest="${t.id}">戻す</button></div>`).join('')}</div>` : '<div class="hint">空です</div>'}
     ${hidden.length ? `<div class="lbl">非表示にしたひな形</div><div class="liblist">${hidden.map(n => `<div class="libitem"><span>${esc(n)}</span><button class="small" data-unhide="${esc(n)}">表示する</button></div>`).join('')}</div>` : ''}
+    <div class="aiSet">${aiSettingsHtml()}</div>
     <div class="lbl">リセット</div>
     <button class="danger sReset">すべてのデータを削除</button>
     <div class="ver">献立管理 ver.${APP_VERSION}　アプリ更新：${APP_UPDATED}</div>
   </div>`);
   const root = M.el;
   const reopen = () => { M.close(); openSettings(); };
+  bindAiSettings(root, () => { M.close(); openSettings(true); });
+  if (focusAi) setTimeout(() => { const a = $('.aiSet', root); if (a) a.scrollIntoView({ block:'start' }); }, 50);
   $('.sPeople', root).addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; state.people = +b.dataset.n; save(); reopen(); toast(`${state.people}人分にしました`); });
   $('.sTheme', root).addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; state.theme = b.dataset.t; save(); applyTheme(); reopen(); });
   $('.sExp', root).addEventListener('click', exportBackup);
@@ -1462,6 +1499,8 @@ document.addEventListener('click', e => {
     case 'dayopen': openDaySheet(t.dataset.date); break;
     case 'movecancel': plan.moveId = null; render(); break;
     case 'hints': openHints(); break;
+    case 'aiweek': openAiWeek(); break;
+    case 'aireceipt': aiReceipt(); break;
     case 'new': openEditor(null, { date:t.dataset.date, slot:t.dataset.slot === '他' ? '他' : t.dataset.slot }); break;
     case 'edit': openEditor(state.meals.find(m => m.id === id)); break;
     case 'done': toggleDone(id); break;
