@@ -1065,9 +1065,9 @@ function openPantryDetail(p){
       <label>量の管理</label><div class="seg" data-f="mode">${[['qty','数で'],['presence','ある/ない'],['level','残量']].map(([k,l]) => `<button data-v="${k}" class="${p.mode===k?'on':''}">${l}</button>`).join('')}</div>
       <label>期限</label><div class="swrow"><input type="date" data-f="exp" value="${esc(p.exp || '')}"><button class="small" data-f="expauto">目安</button><button class="small" data-f="expclear">なし</button></div>
       <label>保管場所</label><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div>
-      <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>切れたら自動で買い出しリストへ</label>
-      ${p.mode === 'qty' ? `<label>最低数</label><div class="swrow"><input type="number" inputmode="decimal" min="0" step="any" data-f="min" value="${p.min ?? ''}" placeholder="例：6" style="width:7em"><span>${esc(p.unit)}を下回ったら買う</span></div>` : ''}
-      <label>いつも買う量</label><div class="swrow"><button class="amt small" data-f="usual">${esc(usualLabel(p.name))}</button><span class="hint">買い出しリストにこの量で出ます</span></div>
+      <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>いつも家に置いておく（少なくなったら買い出しリストへ）</label>
+      ${p.staple ? `<label>知らせる時</label><div style="font-size:14px">${alertLineHtml(p, 'data-f="min"')}</div>` : ''}
+      <label>買うときの量</label><div><button class="amt small" data-f="usual">${esc(usualLabel(p.name))}</button><br><span class="hint">買い出しリストに、この量で出ます（例：卵は1パック）</span></div>
       <label>値段メモ</label><div class="swrow"><input type="number" inputmode="numeric" min="0" data-f="price" value="${pr && pr.price ? pr.price : ''}" placeholder="円" style="width:7em"><span>円 /</span><button class="amt small" data-f="priceamt">${esc(pr ? fmtAmount(pr.qty, pr.unit) : fmtAmount(1, p.unit))}</button></div>
       <label>分類</label><div class="catpick" data-f="cat">${CATS.map(c => `<button data-v="${esc(c)}" class="${catOf(p.name)===c?'on':''}">${esc(c)}</button>`).join('')}</div>
     </div>
@@ -1103,7 +1103,7 @@ function openPantryDetail(p){
   M.el.addEventListener('change', e => {
     const f = e.target.dataset.f;
     if (f === 'exp') p.exp = e.target.value || '';
-    else if (f === 'staple') p.staple = e.target.checked;
+    else if (f === 'staple') { p.staple = e.target.checked; redraw(); }
     else if (f === 'min') { const v = parseFloat(e.target.value); p.min = isNaN(v) ? null : v; }
     else if (f === 'price') { const v = parseFloat(e.target.value); if (isNaN(v) || v <= 0) delete state.prices[p.name]; else priceObj().price = v; redraw(); }
   });
@@ -1224,11 +1224,11 @@ function renderShop(sh){
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
     if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + (b.p ? `　在庫 ${fmtPantry(b.p)}` : '') + (b.freq ? `　いつも約${b.freq.avg}日ごと` : '') + (est != null ? `　約${yen(est)}` : ''));
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.usual && !b.edited ? '　（いつも買う量）' : '') + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.usual && !b.edited ? '　（買うときの量）' : '') + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
   const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit, c.per, c.perUnit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
   const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, (o.edited || o.usual) ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量',
-    o.p ? `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : '') + (o.usual ? '・いつも買う量' : '')
+    o.p ? `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null && o.p.mode === 'qty' ? `（残りが${fmtAmount(o.p.min, o.p.unit)}より少なくなりました）` : '') + (o.usual ? '・買うときの量で表示' : '')
         : `そろそろ買う時期（いつも約${o.freq.avg}日ごと・前回から${o.freq.since}日）`)).join('');
   const extraHtml = sortChecked(sh.extras).map(x => { const est = estimate(x.name, x.qty, x.unit); if (est != null) { total += est; priced++; } return row(x.key, x.name, x.unit ? amtLabel(x.qty, x.unit, x.per, x.perUnit) : '', est != null ? `約${yen(est)}` : '', x.id); }).join('');
   const okHtml = sh.ok.map(o => `<div class="okrow"><span>${esc(o.name)}　<small style="color:var(--sub)">必要 ${esc(o.hasNum ? fmtAmount(o.qty,o.unit) : o.unit)}</small></span><span>在庫 ${esc(fmtPantry(o.have))}</span></div>`).join('');

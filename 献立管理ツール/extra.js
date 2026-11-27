@@ -66,7 +66,13 @@ function openPackList(){
 }
 
 /* ---------- いつも買う量 ---------- */
-function usualLabel(name){ const u = (state.buyAmt || {})[name]; return u ? amtLabel(u.qty, u.unit, u.per, u.perUnit) : '未設定'; }
+function usualLabel(name){ const u = (state.buyAmt || {})[name]; return u ? amtLabel(u.qty, u.unit, u.per, u.perUnit) : '未設定（タップで設定）'; }
+/* 「知らせるタイミング」を文章で出す */
+function alertLineHtml(p, attr){
+  if (p.mode === 'level') return '🔔 残りが「少ない」か「なし」になったら、買い出しリストに出します';
+  if (p.mode === 'presence') return '🔔 「なし」になったら、買い出しリストに出します';
+  return `🔔 残りが <input type="number" inputmode="decimal" min="0" step="any" ${attr} value="${p.min ?? ''}" placeholder="0" style="width:4.5em;padding:4px 6px;font-size:16px"> ${esc(p.unit)}より少なくなったら、買い出しリストに出します<br><span class="hint">空欄のときは、なくなったら出します</span>`;
+}
 function pickUsual(name, after){
   const u = (state.buyAmt || {})[name], pk = packOf(name);
   const tmp = u ? { name, ...u } : pk ? { name, qty:1, unit: pk.unit, per: pk.n, perUnit: pk.inner } : { name, qty:null, unit: defUnit(name) };
@@ -74,7 +80,7 @@ function pickUsual(name, after){
     if (tmp.qty == null) delete (state.buyAmt ||= {})[name];
     else (state.buyAmt ||= {})[name] = { qty: tmp.qty, unit: tmp.unit, per: tmp.per, perUnit: tmp.perUnit };
     save(); after && after();
-    toast(tmp.qty == null ? `${name} のいつも買う量を消しました` : `${name} はいつも ${amtLabel(tmp.qty, tmp.unit, tmp.per, tmp.perUnit)} 買う設定にしました`);
+    toast(tmp.qty == null ? `${name} の買うときの量を消しました` : `${name} は買うときの量を ${amtLabel(tmp.qty, tmp.unit, tmp.per, tmp.perUnit)} にしました`);
   });
 }
 
@@ -84,12 +90,12 @@ function openStaples(){
     const st = state.pantry.filter(p => p.staple).sort((a,b) => a.name.localeCompare(b.name, 'ja'));
     const others = state.pantry.filter(p => !p.staple).sort((a,b) => (state.usage[b.name]||0) - (state.usage[a.name]||0)).slice(0, 16);
     return `${mhead('⭐ 常備品の管理')}<div class="mbody">
-      <div class="hint">常備品は、切れたり最低数を下回ったりすると、買い出しの「補充の候補」に自動で出ます。「いつも買う量」を決めておくと、その量で出ます。</div>
-      ${st.length ? st.map(p => `<div class="mrow">
-          <span class="sp"><b>${esc(p.name)}</b><br><span class="hint">在庫 ${esc(fmtPantry(p))}</span></span>
-          ${p.mode === 'qty' ? `<label class="hint" style="white-space:nowrap">最低<input type="number" inputmode="decimal" min="0" step="any" data-min="${p.id}" value="${p.min ?? ''}" style="width:4.2em;padding:4px 6px;margin-left:3px">${esc(p.unit)}</label>` : ''}
-          <button class="amt small" data-usual="${esc(p.name)}" title="いつも買う量">${esc(usualLabel(p.name))}</button>
-          <button class="idel" data-unst="${p.id}" aria-label="常備品から外す">×</button></div>`).join('') : '<div class="empty-msg" style="padding:14px">まだ常備品はありません</div>'}
+      <div class="hint">常備品は、いつも家に置いておきたい物です。残りが少なくなると、買い出しの「補充の候補」に自動で出ます。</div>
+      ${st.length ? st.map(p => `<div class="stcard">
+          <div class="sthead"><b>${esc(p.name)}</b><span class="tag">今の在庫 ${esc(fmtPantry(p))}</span><span class="sp"></span><button class="idel" data-unst="${p.id}" aria-label="常備品から外す" title="常備品から外す">×</button></div>
+          <div class="stline">${alertLineHtml(p, `data-min="${p.id}"`)}</div>
+          <div class="stline">🛒 買うときの量：<button class="amt small" data-usual="${esc(p.name)}">${esc(usualLabel(p.name))}</button><br><span class="hint">買い出しリストに、この量で出ます（例：卵は1パック）</span></div>
+        </div>`).join('') : '<div class="empty-msg" style="padding:14px">まだ常備品はありません</div>'}
       <div class="lbl">常備品を追加</div>
       <div class="inl"><input class="stName" placeholder="食材名（例：卵、牛乳、醤油）" style="flex:1"><button class="small primary stAdd">追加</button></div>
       ${others.length ? `<div class="freq">${others.map(p => `<button data-mkst="${p.id}">＋${esc(p.name)}</button>`).join('')}</div>` : ''}

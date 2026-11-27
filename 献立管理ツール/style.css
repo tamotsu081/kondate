@@ -329,3 +329,9 @@ details.box[open] summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 .chatfoot{flex-direction:column;align-items:stretch}
 .chatchips{flex-wrap:nowrap;overflow-x:auto}
 .chatchips button{flex:none}
+
+/* 常備品の管理 */
+.stcard{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px;background:var(--card)}
+.sthead{display:flex;align-items:center;gap:8px}
+.sthead b{font-size:17px}
+.stline{margin-top:8px;font-size:14px;line-height:1.7}
