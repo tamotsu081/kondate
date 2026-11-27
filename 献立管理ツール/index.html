@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>献立管理</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="献立">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{color-scheme:light;
+  --bg:#f6f4ef; --card:#fff; --ink:#2b2b2b; --sub:#7a756c; --line:#e4e0d8;
+  --accent:#e07a3f; --accent-soft:#fdeee4; --accent-ink:#a24d1a;
+  --ok:#3f9a5b; --ok-soft:#e2f3e7; --ng:#d2463c; --ng-soft:#fbe3e1; --warn:#b07a0c; --warn-soft:#fbf1d8;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.5}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;color:var(--ink)}
+button:hover{border-color:#cfc8bb}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:bold}
+button.danger{color:var(--ng);border-color:#f0c4c0}
+button.ghost{background:transparent}
+input,textarea,select{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;background:#fff;color:var(--ink)}
+input:focus,textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+[hidden]{display:none!important}
+
+/* header（スマホ専用：上に名前と状態、下にタブ） */
+header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.bar{display:flex;align-items:center;gap:6px;max-width:680px;margin:0 auto;padding:0 10px;min-height:48px}
+.bar h1{font-size:17px;margin:0;flex:1;white-space:nowrap}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:25;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -2px 10px rgba(0,0,0,.05)}
+nav.tabs button{flex:1;border:0;border-radius:0;background:none;padding:9px 0 11px;font-size:14px;color:var(--sub);border-top:3px solid transparent;white-space:nowrap;min-height:56px}
+nav.tabs button.on{color:var(--accent);border-top-color:var(--accent);font-weight:bold}
+.cnt{display:inline-block;min-width:20px;padding:0 5px;margin-left:3px;border-radius:10px;background:var(--ng);color:#fff;font-size:12px;font-weight:bold;line-height:19px}
+main{max-width:680px;margin:0 auto;padding:10px 10px calc(150px + env(safe-area-inset-bottom))}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.toolbar{display:flex;align-items:center;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.toolbar .range{font-weight:bold;font-size:16px;margin:0 4px}
+.toolbar .sp{flex:1}
+.notice{background:var(--accent-soft);border:1px solid #f3cdb4;color:var(--accent-ink);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:14px}
+
+/* plan：今日から下へ続く縦の一覧 */
+.days{display:flex;flex-direction:column;gap:8px}
+.day{background:var(--card);border-radius:12px;border:1px solid var(--line);padding:8px 10px 10px;display:flex;flex-direction:column;gap:6px}
+.day.today{border:2px solid var(--accent)}
+.day.past{opacity:.65}
+.day.empty{padding:4px 6px 4px 10px;flex-direction:row;align-items:center}
+.day.empty .dhead{flex:1}
+.dhead{display:flex;align-items:baseline;gap:5px}
+.dd{font-weight:bold;font-size:17px}
+.wd{color:var(--sub);font-size:14px}.wd.sun{color:#d2463c}.wd.sat{color:#3a6fd1}
+.rel{font-size:12px;color:var(--sub)}
+.badge{background:var(--accent);color:#fff;font-size:12px;border-radius:8px;padding:1px 7px}
+.meal{border:1px solid var(--line);border-radius:10px;padding:9px 10px;cursor:pointer;background:#fffdf9}
+.meal:active{background:var(--accent-soft)}
+.meal.done{background:#f1f1ef}
+.meal.done .mname{text-decoration:line-through;color:var(--sub)}
+.mtop{display:flex;align-items:center;gap:7px}
+.slot{font-size:12px;padding:1px 6px;border-radius:5px;color:#fff;flex:none}
+.s-朝{background:#e3a031}.s-昼{background:#4aa36c}.s-夜{background:#5b6fc4}.s-他{background:#999}
+.mname{font-weight:bold;font-size:16px;flex:1;min-width:0;overflow-wrap:anywhere}
+.donebtn{min-height:34px;min-width:44px;padding:2px 10px;font-size:14px;border-radius:17px;color:var(--sub);flex:none}
+.meal.done .donebtn{background:var(--ok);color:#fff;border-color:var(--ok)}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.chip{font-size:12px;padding:1px 7px;border-radius:9px;background:#f0ede6;color:#6b665e}
+.chip.have{background:var(--ok-soft);color:var(--ok)}
+.miss{font-size:12px;color:var(--ng);margin-top:4px}
+.addmeal{border-style:dashed;color:var(--sub);background:transparent;font-size:14px;padding:8px}
+.day.empty .addmeal{border:0;color:var(--accent);font-weight:bold}
+.morebtn{width:100%;background:transparent;border-style:dashed;color:var(--sub);margin:6px 0}
+.legend{font-size:12px;color:var(--sub);margin-top:10px}
+.legend .chip{margin:0 2px}
+
+/* modal */
+.ov{position:fixed;inset:0;background:rgba(30,25,20,.45);z-index:100;display:flex;align-items:center;justify-content:center;padding:12px}
+.modal{background:var(--card);border-radius:14px;width:min(660px,100%);max-height:calc(100vh - 24px);display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.modal.small{width:min(420px,100%)}
+.mhead{display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.mhead h2{font-size:17px;margin:0;flex:1}
+.mhead .x{border:0;font-size:20px;padding:2px 8px;color:var(--sub)}
+.mbody{padding:10px 16px 16px;overflow:auto;flex:1}
+.mfoot{display:flex;gap:8px;padding:10px 16px;border-top:1px solid var(--line);align-items:center}
+.mfoot .sp{flex:1}
+.ov{padding:0;align-items:flex-end}.modal,.modal.small{width:min(680px,100%);border-radius:14px 14px 0 0;max-height:94vh;max-height:94dvh}
+.mfoot{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+.lbl{display:block;font-size:13px;color:var(--sub);margin:12px 0 4px;font-weight:bold}
+.hint{font-weight:normal;font-size:12px}
+.row2{display:grid;grid-template-columns:1fr 1.3fr;gap:10px}
+.row2 .lbl{margin-top:6px}
+.seg{display:flex;gap:4px}
+.seg button{flex:1;padding:8px 0}
+.seg button.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:bold}
+.quick{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.quick button{font-size:13px;padding:4px 10px;border-radius:14px;background:#faf8f4}
+.quick .qt{font-size:12px;color:var(--sub);align-self:center}
+.irow{display:grid;grid-template-columns:1fr auto auto;gap:6px;margin-bottom:6px}
+.amt{min-width:84px;background:var(--accent-soft);border-color:#f3cdb4;color:var(--accent-ink);font-weight:bold;white-space:nowrap}
+.amt.empty{background:#fff;color:var(--sub);font-weight:normal;border-style:dashed}
+.idel{color:var(--sub);padding:7px 10px;background:transparent}
+.inl{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.importbox{margin-top:8px;padding:10px;background:#faf8f4;border-radius:10px;border:1px solid var(--line)}
+.importbox textarea{font-size:14px}
+.cmsg{margin:8px 0;font-size:15px}
+
+/* autocomplete */
+.acwrap{position:relative;display:block;min-width:0}
+.acbox{position:absolute;left:0;top:calc(100% + 4px);min-width:100%;width:max-content;max-width:min(360px,88vw);z-index:300;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.16);max-height:300px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.acitem{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;border-bottom:1px solid #f2efe9}
+.acitem:last-child{border-bottom:0}
+.acitem.on,.acitem:hover{background:var(--accent-soft)}
+.acitem b{font-size:15px;font-weight:bold}
+.acsub{font-size:12px;color:var(--sub)}
+.acbadge{margin-left:auto;font-size:11px;background:var(--ok-soft);color:var(--ok);padding:2px 7px;border-radius:10px;white-space:nowrap}
+
+/* amount picker */
+.pk-ov{position:fixed;inset:0;z-index:200}
+.pk-ov.dim{background:rgba(0,0,0,.3)}
+.picker{position:fixed;background:#fff;border-radius:12px;box-shadow:0 10px 36px rgba(0,0,0,.25);border:1px solid var(--line);padding:12px;width:360px}
+.picker.sheet{left:0;right:0;bottom:0;width:auto;max-width:680px;margin:0 auto;padding-bottom:calc(22px + env(safe-area-inset-bottom))!important;border-radius:16px 16px 0 0;padding:14px 14px 22px}
+.pk-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pk-head b{font-size:16px}
+.pk-cur{color:var(--accent);font-weight:bold;font-size:16px}
+.pk-lbl{font-size:12px;color:var(--sub);margin:10px 0 5px}
+.pk-units,.pk-qty{display:flex;flex-wrap:wrap;gap:5px}
+.pk-units button{padding:4px 9px;font-size:13px;border-radius:14px}
+.pk-units button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pk-qty button{min-width:62px;padding:9px 8px;font-weight:bold;background:var(--accent-soft);border-color:#f3cdb4;color:var(--accent-ink)}
+.pk-qty button.on{background:var(--accent);color:#fff}
+.pk-custom{display:flex;gap:6px;margin-top:10px}
+.pk-custom input{font-size:15px;padding:7px 9px}
+.pk-custom input.bad{border-color:var(--ng);outline:2px solid var(--ng-soft)}
+.pk-more{font-size:12px;color:var(--sub);background:none;border:0;padding:4px 2px;text-decoration:underline}
+
+/* pantry */
+.addbar{display:grid;grid-template-columns:1fr auto auto;gap:6px}
+.pgroups{columns:2 380px;column-gap:12px;margin-top:10px}
+.pgroup{break-inside:avoid;margin-bottom:12px}
+.ptitle{font-size:13px;color:var(--sub);font-weight:bold;margin:0 2px 5px;display:flex;gap:6px}
+.prow{display:grid;grid-template-columns:1fr auto auto auto auto;align-items:center;gap:5px;background:#fff;border:1px solid var(--line);border-radius:9px;padding:5px 6px 5px 10px;margin-bottom:4px}
+.prow.out{background:#f6f2f1}
+.prow.out .amt{background:var(--ng-soft);color:var(--ng);border-color:#f0c4c0}
+.pname{font-weight:bold;cursor:pointer;overflow-wrap:anywhere}
+.pname small{font-weight:normal;font-size:11px;color:var(--ok);background:var(--ok-soft);border-radius:8px;padding:0 5px;margin-left:4px;white-space:nowrap}
+.pm{padding:4px 10px;font-weight:bold;color:var(--sub)}
+.prow .amt{min-width:72px;padding:5px 8px}
+.empty-msg{color:var(--sub);text-align:center;padding:30px 10px}
+
+/* shopping */
+.shop-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.shop-head .seg{width:100%}
+.shop-head .seg button{padding:7px 4px;white-space:nowrap}
+.shop-sum{font-size:14px;color:var(--sub);width:100%}
+.shop-sum b{color:var(--ink)}
+.sect{margin-top:14px}
+.sect h3{font-size:16px;margin:0 0 6px;display:flex;align-items:center;gap:6px}
+.sect .desc{font-size:12px;color:var(--sub);font-weight:normal}
+.catttl{font-size:13px;color:var(--sub);margin:10px 2px 5px;font-weight:bold}
+.srow{display:grid;grid-template-columns:30px 1fr auto auto;align-items:center;gap:2px 10px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 12px;margin-bottom:6px;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
+.srow .box{width:26px;height:26px;border:2px solid #bbb;border-radius:7px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:bold}
+.srow.checked .box{background:var(--ok);border-color:var(--ok)}
+.srow.checked .box::after{content:"✓"}
+.sname{font-size:18px;font-weight:bold;overflow-wrap:anywhere}
+.samt{font-size:17px;font-weight:bold;color:var(--ng);text-align:right;white-space:nowrap}
+.ssub{grid-column:2/5;font-size:12px;color:var(--sub)}
+.srow .idel{padding:2px 8px}
+.srow.checked{opacity:.5}
+.srow.checked .sname{text-decoration:line-through}
+.warn .srow{border-color:#ecd9a7;background:#fffcf3}
+.warn .samt{color:var(--warn)}
+.opt .samt{color:var(--sub)}
+details.okbox{margin-top:16px}
+details.okbox summary{cursor:pointer;font-weight:bold;color:var(--ok);padding:6px 2px}
+.okrow{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;border-bottom:1px dashed var(--line);font-size:14px}
+.okrow span:last-child{color:var(--sub);text-align:right}
+.allgood{background:var(--ok-soft);color:var(--ok);border-radius:12px;padding:18px;text-align:center;font-weight:bold;font-size:16px}
+.floatbar{position:fixed;left:0;right:0;bottom:0;z-index:30;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(246,244,239,.95);border-top:1px solid var(--line);display:flex;justify-content:center}
+.floatbar button{width:min(520px,100%);padding:13px;font-size:16px}
+
+.toast{max-width:90vw;text-align:center;position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#333;color:#fff;padding:9px 16px;border-radius:20px;font-size:14px;z-index:400;box-shadow:0 4px 14px rgba(0,0,0,.2);pointer-events:none;transition:opacity .3s}
+.liblist{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+.libitem{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #f2efe9}
+.libitem span{flex:1}
+.libitem small{color:var(--sub)}
+.catpick{display:flex;flex-wrap:wrap;gap:6px}
+.catpick button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.sync{font-size:12px;color:var(--sub);white-space:nowrap;padding:0 4px}
+.sync.err{color:var(--ng)}
+.sync.ok{color:var(--ok)}
+button,.srow,.meal{touch-action:manipulation}
+
+/* スマホ向け：押しやすいサイズ */
+button{min-height:42px}
+.pm{min-width:44px}
+.idel{min-width:40px}
+.row2{grid-template-columns:1fr}
+.pk-qty button{min-width:calc(25% - 4px);padding:12px 4px;font-size:16px}
+.pk-units button{padding:7px 12px;font-size:14px;min-height:36px}
+.pgroups{columns:auto}
+/* 買い出しモード：片手で見やすく大きく */
+.srow{grid-template-columns:36px 1fr auto auto;padding:14px 12px;border-radius:12px;margin-bottom:8px}
+.srow .box{width:32px;height:32px;border-radius:8px;font-size:20px}
+.sname{font-size:20px}
+.samt{font-size:19px}
+.ssub{font-size:13px}
+.floatbar{bottom:calc(58px + env(safe-area-inset-bottom))}
+.toast{bottom:calc(130px + env(safe-area-inset-bottom))}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>🍳 献立管理</h1>
+    <nav class="tabs" id="tabs"></nav>
+    <span class="sync" id="sync"></span>
+    <button class="ghost" data-act="settings" title="設定・バックアップ">⚙</button>
+  </div>
+</header>
+<main id="main"></main>
+
+<script>
+'use strict';
+/* =========================================================
+   基本データ
+   ========================================================= */
+const LS_KEY = 'kondate-kanri-v1';
+const SLOTS = ['朝','昼','夜','他'];
+const UNITS = ['個','本','枚','g','袋','パック','束','玉','株','切れ','丁','尾','ml','合','大さじ','小さじ','カップ','缶','箱','かけ','片','房','節','杯','少々','適量'];
+const PREFIX_UNITS = ['大さじ','小さじ','カップ'];
+const unitKind = u => u==='g' ? 'g' : u==='ml' ? 'ml' : PREFIX_UNITS.includes(u) ? 'spoon' : u==='合' ? 'go' : (u==='少々'||u==='適量') ? 'free' : 'count';
+const QTY_CHIPS = {
+  count:[1/4,1/3,1/2,2/3,3/4,1,1.5,2,3,4,5,6,8,10],
+  g:[50,100,150,200,250,300,350,400,500,600,800,1000],
+  ml:[50,100,150,200,300,400,500,1000],
+  spoon:[1/2,1,1.5,2,3,4,5,6],
+  go:[1,1.5,2,3,4,5],
+  free:[]
+};
+
+/* 食材辞書：名前/標準単位/よみ（カタカナ・ひらがなの名前はよみ省略） */
+const DICT_SRC = {
+ '野菜':'キャベツ/個,白菜/個/はくさい,レタス/個,玉ねぎ/個/たまねぎ,新玉ねぎ/個/しんたまねぎ,紫玉ねぎ/個/むらさきたまねぎ,にんじん/本,じゃがいも/個,さつまいも/本,里芋/個/さといも,長芋/本/ながいも,大根/本/だいこん,かぶ/個,ごぼう/本,れんこん/節,長ねぎ/本/ながねぎ,白ねぎ/本/しろねぎ,青ねぎ/本/あおねぎ,小ねぎ/束/こねぎ,万能ねぎ/束/ばんのうねぎ,ニラ/束,ほうれん草/束/ほうれんそう,小松菜/束/こまつな,水菜/束/みずな,チンゲン菜/株/ちんげんさい,春菊/束/しゅんぎく,ブロッコリー/個,カリフラワー/個,きゅうり/本,トマト/個,ミニトマト/個,なす/本,ピーマン/個,パプリカ/個,かぼちゃ/個,ズッキーニ/本,オクラ/本,アスパラガス/本,いんげん/本,枝豆/袋/えだまめ,とうもろこし/本,もやし/袋,豆苗/袋/とうみょう,セロリ/本,ゴーヤ/本,生姜/かけ/しょうが,にんにく/片,大葉/枚/おおば,みょうが/個,パセリ/本,三つ葉/束/みつば,かいわれ大根/パック/かいわれだいこん,白菜キムチ/g/はくさいきむち',
+ 'きのこ':'しいたけ/個,しめじ/パック,えのき/袋,エリンギ/本,まいたけ/パック,マッシュルーム/個,なめこ/袋',
+ '果物':'りんご/個,バナナ/本,みかん/個,レモン/個,いちご/パック,キウイ/個,アボカド/個,ぶどう/房,柚子/個/ゆず,グレープフルーツ/個',
+ '肉':'豚バラ肉/g/ぶたばらにく,豚こま切れ肉/g/ぶたこまぎれにく,豚ロース/g/ぶたろーす,豚ひき肉/g/ぶたひきにく,豚しゃぶ用肉/g/ぶたしゃぶようにく,合いびき肉/g/あいびきにく,鶏ひき肉/g/とりひきにく,鶏もも肉/枚/とりももにく,鶏むね肉/枚/とりむねにく,ささみ/本,手羽先/本/てばさき,手羽元/本/てばもと,牛こま切れ肉/g/ぎゅうこまぎれにく,牛薄切り肉/g/ぎゅううすぎりにく,牛ステーキ肉/枚/ぎゅうすてーきにく,ベーコン/枚,ハム/枚,ウインナー/本',
+ '魚介':'鮭/切れ/さけ,さば/切れ,ぶり/切れ,たら/切れ,あじ/尾,さんま/尾,いわし/尾,まぐろ/g,刺身/パック/さしみ,えび/尾,いか/杯,たこ/g,あさり/g,ほたて/個,しらす/g,ちくわ/本,かまぼこ/本,カニカマ/本,はんぺん/枚,ツナ缶/缶/つなかん,さば缶/缶/さばかん',
+ '卵・乳製品':'卵/個/たまご,牛乳/ml/ぎゅうにゅう,豆乳/ml/とうにゅう,バター/g,ヨーグルト/g,ピザ用チーズ/g/ぴざようちーず,スライスチーズ/枚,粉チーズ/大さじ/こなちーず,生クリーム/ml/なまくりーむ,クリームチーズ/g',
+ '豆腐・大豆製品':'豆腐/丁/とうふ,絹豆腐/丁/きぬどうふ,木綿豆腐/丁/もめんどうふ,油揚げ/枚/あぶらあげ,厚揚げ/枚/あつあげ,納豆/パック/なっとう,こんにゃく/枚,しらたき/袋',
+ '主食・粉':'米/合/こめ,ごはん/杯,食パン/枚/しょくぱん,パスタ/g,スパゲッティ/g,うどん/玉,そば/束,中華麺/玉/ちゅうかめん,焼きそば麺/玉/やきそばめん,そうめん/束,餅/個/もち,餃子の皮/枚/ぎょうざのかわ,春巻きの皮/枚/はるまきのかわ,小麦粉/g/こむぎこ,薄力粉/g/はくりきこ,片栗粉/大さじ/かたくりこ,パン粉/カップ/ぱんこ,ホットケーキミックス/g',
+ '調味料':'塩/少々/しお,こしょう/少々,砂糖/大さじ/さとう,醤油/大さじ/しょうゆ,味噌/大さじ/みそ,みりん/大さじ,酒/大さじ/さけ,料理酒/大さじ/りょうりしゅ,酢/大さじ/す,サラダ油/大さじ/さらだあぶら,ごま油/大さじ/ごまあぶら,オリーブオイル/大さじ,マヨネーズ/大さじ,ケチャップ/大さじ,ソース/大さじ,ウスターソース/大さじ,中濃ソース/大さじ/ちゅうのうそーす,オイスターソース/大さじ,めんつゆ/大さじ,ポン酢/大さじ/ぽんず,白だし/大さじ/しろだし,顆粒だし/小さじ/かりゅうだし,鶏ガラスープの素/小さじ/とりがらすーぷのもと,コンソメ/個,豆板醤/小さじ/とうばんじゃん,甜麺醤/大さじ/てんめんじゃん,コチュジャン/大さじ,焼肉のたれ/大さじ/やきにくのたれ,カレールウ/箱,シチュールウ/箱,白ごま/大さじ/しろごま,黒ごま/大さじ/くろごま,七味唐辛子/少々/しちみとうがらし,一味唐辛子/少々/いちみとうがらし,鷹の爪/本/たかのつめ,からし/小さじ,わさび/小さじ,おろしにんにく/小さじ,おろし生姜/小さじ/おろししょうが,はちみつ/大さじ',
+ '乾物・缶詰':'かつお節/袋/かつおぶし,昆布/枚/こんぶ,乾燥わかめ/g/かんそうわかめ,海苔/枚/のり,ひじき/g,切り干し大根/g/きりぼしだいこん,春雨/g/はるさめ,天かす/袋/てんかす,トマト缶/缶/とまとかん,コーン缶/缶/こーんかん,キムチ/g,梅干し/個/うめぼし'
+};
+const CATS = [...Object.keys(DICT_SRC), 'その他'];
+const STAPLE_CATS = ['調味料','乾物・缶詰','主食・粉'];
+
+/* よく作る料理のひな形（2人分目安） */
+const PRESET_SRC = [
+ ['カレーライス','豚こま切れ肉:200:g,玉ねぎ:2:個,にんじん:1:本,じゃがいも:2:個,カレールウ:0.5:箱,米:2:合'],
+ ['肉じゃが','牛薄切り肉:150:g,じゃがいも:3:個,玉ねぎ:1:個,にんじん:1:本,しらたき:1:袋,醤油:3:大さじ,砂糖:2:大さじ,みりん:2:大さじ'],
+ ['豚の生姜焼き','豚ロース:250:g,玉ねぎ:0.5:個,キャベツ:0.25:個,おろし生姜:2:小さじ,醤油:2:大さじ,みりん:2:大さじ,酒:1:大さじ'],
+ ['親子丼','鶏もも肉:1:枚,玉ねぎ:0.5:個,卵:3:個,めんつゆ:4:大さじ,米:2:合'],
+ ['麻婆豆腐','絹豆腐:1:丁,豚ひき肉:150:g,長ねぎ:0.5:本,豆板醤:1:小さじ,甜麺醤:1:大さじ,鶏ガラスープの素:1:小さじ,片栗粉:1:大さじ,おろしにんにく:1:小さじ'],
+ ['唐揚げ','鶏もも肉:2:枚,醤油:2:大さじ,酒:1:大さじ,おろし生姜:1:小さじ,おろしにんにく:1:小さじ,片栗粉:4:大さじ,サラダ油::適量'],
+ ['ハンバーグ','合いびき肉:300:g,玉ねぎ:0.5:個,卵:1:個,パン粉:0.5:カップ,牛乳:3:大さじ,ケチャップ:3:大さじ,ソース:2:大さじ'],
+ ['野菜炒め','豚こま切れ肉:150:g,キャベツ:0.25:個,もやし:1:袋,にんじん:0.3333333333:本,ピーマン:2:個,鶏ガラスープの素:1:小さじ,塩::少々,こしょう::少々'],
+ ['鮭の塩焼き','鮭:2:切れ,大根:0.25:本,塩::少々'],
+ ['寄せ鍋','白菜:0.25:個,鶏もも肉:1:枚,豆腐:1:丁,長ねぎ:1:本,しいたけ:4:個,えのき:1:袋,白だし:4:大さじ'],
+ ['焼きそば','焼きそば麺:2:玉,豚こま切れ肉:100:g,キャベツ:0.25:個,もやし:0.5:袋,ソース:4:大さじ'],
+ ['味噌汁','豆腐:0.5:丁,乾燥わかめ:2:g,長ねぎ:0.25:本,味噌:2:大さじ,顆粒だし:1:小さじ']
+];
+
+/* =========================================================
+   ユーティリティ
+   ========================================================= */
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r3 = x => Math.round(x*1000)/1000;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const clone = o => JSON.parse(JSON.stringify(o));
+const hira = s => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+const norm = s => hira(String(s || '').normalize('NFKC').trim().toLowerCase());
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const parseYmd = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const mondayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay()+6)%7)); };
+const WD = '日月火水木金土';
+const md = d => `${d.getMonth()+1}/${d.getDate()}`;
+const mdw = d => `${md(d)}(${WD[d.getDay()]})`;
+
+const FR = [[1/4,'1/4'],[1/3,'1/3'],[1/2,'1/2'],[2/3,'2/3'],[3/4,'3/4']];
+function fmtQty(q){
+  if (q == null) return '';
+  const w = Math.floor(q + 1e-9), f = q - w;
+  if (f < 0.01) return String(w);
+  if (f > 0.99) return String(w+1);
+  for (const [v,s] of FR) if (Math.abs(f - v) < 0.02) return w ? `${w}と${s}` : s;
+  return String(Math.round(q*100)/100);
+}
+function fmtAmount(q, u){
+  if (!u) return q == null ? '' : fmtQty(q);
+  if (unitKind(u) === 'free') return u;
+  if (q == null) return u;
+  return PREFIX_UNITS.includes(u) ? u + fmtQty(q) : fmtQty(q) + u;
+}
+function parseQty(s){
+  s = String(s ?? '').normalize('NFKC').replace(/\s+/g,' ').trim();
+  if (!s) return null;
+  let m;
+  if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(?:と|\s)\s*(\d+)\/(\d+)$/))) return +m[1] + m[2]/m[3];
+  if ((m = s.match(/^(\d+)\/(\d+)$/))) return m[1]/m[2];
+  if (/^\d+(?:\.\d+)?$/.test(s)) return +s;
+  if (s === '半分') return 0.5;
+  return NaN;
+}
+
+/* =========================================================
+   状態
+   ========================================================= */
+function defaultState(){
+  return { meals:[], pantry:[], library:{}, custom:{}, usage:{}, shopChecked:{}, extras:[], shopDays:7, tab:'plan' };
+}
+function load(){
+  try { const s = JSON.parse(localStorage.getItem(LS_KEY)); if (s) return Object.assign(defaultState(), s); } catch(e) {}
+  return defaultState();
+}
+let state = load();
+
+/* ---------- クラウド同期（Claude上で開いたとき：PCとiPhoneで同じデータ） ---------- */
+const sync = { db:null, ready:false, last:new Map(), pending:new Map(), busy:new Set(), got:{ app:false, meals:false }, status:'', timer:null, dirty:false };
+const SYNC_LABEL = { loading:'同期中…', slow:'接続待ち…', ok:'☁ 同期済み', saving:'保存中…', local:'', error:'⚠ 同期エラー' };
+function setStatus(s){
+  sync.status = s;
+  const el = document.getElementById('sync'); if (!el) return;
+  el.textContent = SYNC_LABEL[s] || '';
+  el.className = 'sync' + (s === 'error' ? ' err' : s === 'ok' ? ' ok' : '');
+}
+function stableStr(v){
+  if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+function docsOf(st){
+  const m = new Map();
+  m.set('app/pantry', { items: st.pantry });
+  m.set('app/library', { recipes: st.library });
+  m.set('app/prefs', { custom: st.custom, usage: st.usage, shopChecked: st.shopChecked, extras: st.extras, shopDays: st.shopDays });
+  for (const meal of st.meals) m.set('meals/' + meal.id, meal);
+  return m;
+}
+function save(){
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {}
+  if (!sync.db || !sync.ready) return;
+  const cur = docsOf(state);
+  for (const [p, body] of cur) {
+    const j = stableStr(body);
+    if (sync.last.get(p) !== j) { sync.last.set(p, j); queueOp(p, JSON.parse(j)); }
+  }
+  for (const p of [...sync.last.keys()]) if (!cur.has(p)) { sync.last.delete(p); queueOp(p, null); }
+}
+const isBusy = p => sync.pending.has(p) || sync.busy.has(p);
+function queueOp(p, body){ sync.pending.set(p, body); if (!sync.busy.has(p)) flush(p); }
+async function flush(p){
+  sync.busy.add(p); setStatus('saving');
+  while (sync.pending.has(p)) {
+    const body = sync.pending.get(p); sync.pending.delete(p);
+    for (let attempt = 0; ; attempt++) {
+      try { if (body === null) await sync.db.doc(p).delete(); else await sync.db.doc(p).set(body); break; }
+      catch(e) {
+        if (e && e.code === 'unavailable' && attempt < 1) { await new Promise(r => setTimeout(r, 500 + Math.random()*1000)); continue; }
+        toast(e && e.code === 'quota_exceeded' ? '保存容量の上限です。古い献立を削除してください' : 'クラウドへの保存に失敗しました（この端末には残っています）');
+        sync.last.delete(p); setStatus('error'); break;
+      }
+    }
+  }
+  sync.busy.delete(p);
+  if (!sync.busy.size && sync.status !== 'error') setStatus('ok');
+}
+function applyAppDoc(id, d){
+  if (id === 'pantry') state.pantry = clone(d.items || []);
+  else if (id === 'library') state.library = clone(d.recipes || {});
+  else if (id === 'prefs') {
+    state.custom = clone(d.custom || {}); state.usage = clone(d.usage || {});
+    state.shopChecked = clone(d.shopChecked || {}); state.extras = clone(d.extras || []);
+    state.shopDays = d.shopDays || 7;
+  }
+}
+function softRender(){
+  const a = document.activeElement;
+  if (a && a.tagName === 'INPUT' && document.getElementById('main').contains(a)) { sync.dirty = true; return; }
+  if (document.querySelector('.pk-ov')) { sync.dirty = true; return; }
+  render();
+}
+function maybeReady(){
+  if (sync.ready || !sync.got.app || !sync.got.meals) return;
+  sync.ready = true; clearTimeout(sync.timer);
+  const remoteEmpty = sync.last.size === 0;
+  const localHas = state.meals.length || state.pantry.length || Object.keys(state.library).length;
+  if (remoteEmpty && localHas) { save(); toast('この端末のデータをクラウドに保存しました'); }
+  else { if (!remoteEmpty) state.meals = sync.remoteMeals || []; setStatus('ok'); softRender(); }
+}
+async function connect(){
+  if (!window.claude || typeof window.claude.use !== 'function') { setStatus('local'); return; }
+  setStatus('loading');
+  let db = null;
+  try { db = await window.claude.use('db'); } catch(e) {}
+  if (!db) { setStatus('local'); return; }
+  sync.db = db;
+  sync.timer = setTimeout(() => { if (!sync.ready) setStatus('slow'); }, 10000);
+  const fail = () => { clearTimeout(sync.timer); setStatus('error'); toast('クラウドに接続できません。この端末にだけ保存されます'); };
+  db.collection('app').onSnapshot(snap => {
+    for (const d of snap.docs) {
+      const p = 'app/' + d.id; if (isBusy(p)) continue;
+      const j = stableStr(d.data()); if (sync.last.get(p) === j) continue;
+      sync.last.set(p, j); applyAppDoc(d.id, d.data());
+    }
+    if (!snap.metadata.fromCache) sync.got.app = true;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {}
+    maybeReady(); softRender();
+  }, fail);
+  db.collection('meals').onSnapshot(snap => {
+    const ids = new Set(), out = [];
+    for (const d of snap.docs) {
+      const p = 'meals/' + d.id; ids.add(d.id);
+      if (isBusy(p)) { const loc = state.meals.find(m => m.id === d.id); if (loc) out.push(loc); continue; }
+      sync.last.set(p, stableStr(d.data())); out.push(clone(d.data()));
+    }
+    for (const m of state.meals) if (!ids.has(m.id) && isBusy('meals/' + m.id)) out.push(m);
+    for (const p of [...sync.last.keys()]) if (p.startsWith('meals/') && !ids.has(p.slice(6)) && !isBusy(p)) sync.last.delete(p);
+    sync.remoteMeals = out;
+    if (sync.ready || out.length) state.meals = out; /* 接続直後の空データでは端末のデータを消さない */
+    if (!snap.metadata.fromCache) sync.got.meals = true;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {}
+    maybeReady(); softRender();
+  }, fail);
+}
+
+const DICT = new Map();
+for (const [cat, src] of Object.entries(DICT_SRC)) for (const e of src.split(',')) {
+  const [name, unit, r] = e.split('/');
+  DICT.set(name, { name, unit, cat, r: norm(r || name) });
+}
+const PRESETS = {};
+for (const [name, src] of PRESET_SRC) {
+  PRESETS[name] = { items: src.split(',').map(x => { const [n,q,u] = x.split(':'); return { name:n, qty: q==='' ? null : +q, unit:u }; }), memo:'', count:0, preset:true };
+}
+
+const getIng = name => state.custom[name] || DICT.get(name) || null;
+const catOf = name => getIng(name)?.cat || 'その他';
+const defUnit = name => getIng(name)?.unit || '個';
+function allIngs(){
+  const m = new Map(DICT);
+  for (const k in state.custom) m.set(k, state.custom[k]);
+  return [...m.values()];
+}
+function learn(name, unit){
+  if (!name || getIng(name)) return;
+  state.custom[name] = { name, unit: unit && unitKind(unit) !== 'free' ? unit : '個', cat:'その他', r:norm(name) };
+}
+function bumpUsage(name){ state.usage[name] = (state.usage[name] || 0) + 1; }
+function canonName(s){
+  const t = String(s || '').trim(); if (!t) return '';
+  const q = norm(t);
+  for (const it of allIngs()) if (norm(it.name) === q || it.r === q) return it.name;
+  return t;
+}
+function searchIngredients(q, limit=8){
+  q = norm(q); if (!q) return [];
+  const out = [];
+  for (const it of allIngs()) {
+    const n = norm(it.name), r = it.r || n;
+    let s;
+    if (n === q || r === q) s = 0;
+    else if (n.startsWith(q) || r.startsWith(q)) s = 1;
+    else if (n.includes(q) || r.includes(q)) s = 2;
+    else continue;
+    const u = Math.min(state.usage[it.name] || 0, 30);
+    out.push([s*100 - u*2 + n.length, it]);
+  }
+  return out.sort((a,b) => a[0]-b[0]).slice(0, limit).map(x => x[1]);
+}
+
+/* 在庫 */
+const pantryOf = name => state.pantry.filter(p => p.name === name);
+const isAvail = p => p.qty == null || p.qty > 0;
+const pantryFind = name => pantryOf(name).find(isAvail);
+const pantryHas = name => !!pantryFind(name);
+const fmtPantry = p => p.qty == null ? 'あり' : p.qty === 0 ? '切れ' : fmtAmount(p.qty, p.unit);
+function addToPantry(name, qty, unit){
+  name = String(name || '').trim(); if (!name) return;
+  unit = unit || defUnit(name);
+  if (unitKind(unit) === 'free') qty = null;
+  let p = state.pantry.find(x => x.name === name && x.unit === unit)
+       || (qty == null ? state.pantry.find(x => x.name === name && (x.qty == null || x.qty === 0)) : null);
+  if (p) {
+    if (qty == null) { if (p.qty === 0) p.qty = null; }
+    else p.qty = (p.qty == null) ? qty : r3(p.qty + qty);
+  } else {
+    state.pantry.push({ id:uid(), name, qty, unit });
+  }
+  learn(name, unit);
+}
+function consume(items){
+  const out = [];
+  for (const it of items) {
+    if (it.qty == null) continue;
+    const p = state.pantry.find(x => x.name === it.name && x.unit === it.unit && x.qty != null && x.qty > 0);
+    if (!p) continue;
+    const d = Math.min(p.qty, it.qty);
+    p.qty = r3(p.qty - d);
+    out.push({ name:it.name, unit:it.unit, qty:d });
+    if (p.qty <= 0 && !STAPLE_CATS.includes(catOf(p.name))) state.pantry = state.pantry.filter(x => x !== p);
+  }
+  return out;
+}
+function restore(list){ for (const c of (list || [])) addToPantry(c.name, c.qty, c.unit); }
+
+/* レシピ帳 */
+const getRecipe = name => state.library[name] || PRESETS[name] || null;
+function recipeNames(){
+  const names = new Set([...Object.keys(state.library), ...Object.keys(PRESETS)]);
+  return [...names].sort((a,b) => (getRecipe(b).count||0) - (getRecipe(a).count||0));
+}
+
+/* =========================================================
+   トースト・モーダル
+   ========================================================= */
+let toastTimer;
+function toast(msg){
+  let t = $('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.opacity = 0, 2200);
+}
+function openModal(html, cls=''){
+  const ov = document.createElement('div');
+  ov.className = 'ov';
+  ov.innerHTML = `<div class="modal ${cls}">${html}</div>`;
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); acHide(); };
+  ov.addEventListener('click', e => { if (e.target.closest('[data-close]')) close(); });
+  return { el:ov, close };
+}
+function confirmBox(msg, choices, cb, dangerFirst=false){
+  const M = openModal(`<div class="mbody"><p class="cmsg">${esc(msg).replace(/\n/g,'<br>')}</p></div>
+    <div class="mfoot"><span class="sp"></span><button data-close>キャンセル</button>${choices.map((c,i)=>`<button class="${i===0?(dangerFirst?'danger':'primary'):''}" data-ch="${i}">${esc(c)}</button>`).join('')}</div>`, 'small');
+  M.el.addEventListener('click', e => { const b = e.target.closest('[data-ch]'); if (b) { M.close(); cb(+b.dataset.ch); } });
+}
+
+/* =========================================================
+   予測変換（オートコンプリート）
+   ========================================================= */
+const ac = { box:null, list:[], idx:-1, input:null, opts:null };
+function acInit(){
+  ac.box = document.createElement('div'); ac.box.className = 'acbox'; ac.box.hidden = true;
+  ['pointerdown','mousedown'].forEach(t => ac.box.addEventListener(t, e => e.preventDefault()));
+  ac.box.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) acPick(+it.dataset.i); });
+}
+function attachAC(input, opts){
+  /* 候補リストは入力欄のすぐ下に出す（iPhoneのキーボード表示中もずれないように） */
+  const wrap = document.createElement('span'); wrap.className = 'acwrap';
+  if (input.parentNode) input.replaceWith(wrap);
+  wrap.appendChild(input);
+  input.setAttribute('autocomplete','off');
+  input.setAttribute('autocorrect','off');
+  input.setAttribute('autocapitalize','off');
+  input.setAttribute('enterkeyhint','next');
+  input.addEventListener('input', () => acShow(input, opts));
+  input.addEventListener('focus', () => acShow(input, opts));
+  input.addEventListener('blur', () => { setTimeout(() => { if (ac.input === input) acHide(); }, 250); opts.onBlur && opts.onBlur(); });
+  input.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const open = !ac.box.hidden && ac.input === input && ac.list.length;
+    if (open && e.key === 'ArrowDown') { e.preventDefault(); ac.idx = (ac.idx + 1) % ac.list.length; acRender(); }
+    else if (open && e.key === 'ArrowUp') { e.preventDefault(); ac.idx = (ac.idx - 1 + ac.list.length) % ac.list.length; acRender(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && ac.idx >= 0) acPick(ac.idx); else { acHide(); opts.onEnter && opts.onEnter(); } }
+    else if (e.key === 'Escape' && open) { e.stopPropagation(); acHide(); }
+  });
+  return wrap;
+}
+function acShow(input, opts){
+  ac.input = input; ac.opts = opts; ac.idx = -1;
+  ac.list = opts.source(input.value);
+  if (!ac.list.length) { acHide(); return; }
+  const wasHidden = ac.box.hidden || ac.box.parentNode !== input.parentNode;
+  if (ac.box.parentNode !== input.parentNode) input.parentNode.appendChild(ac.box);
+  acRender(); ac.box.hidden = false; if (wasHidden) acPos();
+}
+function acRender(){
+  ac.box.innerHTML = ac.list.map((x,i) => `<div class="acitem ${i===ac.idx?'on':''}" data-i="${i}"><b>${esc(x.label)}</b><span class="acsub">${esc(x.sub||'')}</span>${x.badge?`<span class="acbadge">${esc(x.badge)}</span>`:''}</div>`).join('');
+  const on = ac.box.querySelector('.on'); if (on) on.scrollIntoView({ block:'nearest' });
+}
+function acPos(){
+  if (ac.box.hidden) return;
+  try { ac.box.scrollIntoView({ block:'nearest' }); } catch(e) {}
+}
+function acHide(){ if (ac.box) ac.box.hidden = true; }
+function acPick(i){ const v = ac.list[i]?.value; const o = ac.opts; acHide(); if (v != null && o) o.onPick(v); }
+
+function ingSource(q){
+  return searchIngredients(q).map(it => {
+    const p = pantryFind(it.name);
+    return { label:it.name, sub:`${it.cat}・${it.unit}`, badge: p ? '在庫 ' + fmtPantry(p) : '', value:it };
+  });
+}
+function recipeSource(q){
+  const nq = norm(q); if (!nq) return [];
+  return recipeNames().filter(n => norm(n).includes(nq)).slice(0, 8).map(n => {
+    const r = getRecipe(n);
+    return { label:n, sub:`材料${r.items.length}品`, badge: r.preset && !state.library[n] ? 'ひな形' : (r.count ? `${r.count}回` : ''), value:n };
+  });
+}
+
+/* =========================================================
+   量の選択ポップアップ
+   ========================================================= */
+function openPicker(anchor, item, onDone){
+  acHide();
+  /* iPhone：キーボードを閉じてから量の選択を下から出す */
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const cur = { qty: item.qty ?? null, unit: item.unit || defUnit(item.name) };
+  const ov = document.createElement('div'); ov.className = 'pk-ov';
+  const pk = document.createElement('div'); pk.className = 'picker';
+  ov.appendChild(pk); document.body.appendChild(ov);
+  const sheet = true;
+  if (sheet) { pk.classList.add('sheet'); ov.classList.add('dim'); }
+  let showAllUnits = false;
+  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); if (sync.dirty) setTimeout(softRender, 0); };
+  const done = () => { item.qty = cur.qty; item.unit = cur.unit; close(); onDone && onDone(); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  ov.addEventListener('pointerdown', e => { if (e.target === ov) close(); });
+
+  function unitList(){
+    const main = ['個','本','枚','g','袋','パック','束','玉','ml','大さじ','小さじ','少々','適量'];
+    const list = showAllUnits ? UNITS : main.slice();
+    if (!list.includes(cur.unit)) list.unshift(cur.unit);
+    const du = defUnit(item.name);
+    if (!list.includes(du)) list.unshift(du);
+    return list;
+  }
+  function render(){
+    const k = unitKind(cur.unit);
+    pk.innerHTML = `
+      <div class="pk-head"><b>${esc(item.name || '量を選ぶ')}</b><span class="pk-cur">${esc(fmtAmount(cur.qty, cur.unit) || '未設定')}</span></div>
+      <div class="pk-lbl">単位</div>
+      <div class="pk-units">${unitList().map(u => `<button data-u="${esc(u)}" class="${u===cur.unit?'on':''}">${esc(u)}</button>`).join('')}
+        ${showAllUnits ? '' : '<button class="pk-more" data-more="1">他の単位…</button>'}</div>
+      ${k === 'free' ? '<div class="pk-lbl">「少々」「適量」は単位をタップで決定</div>' : `
+      <div class="pk-lbl">量（タップで決定）</div>
+      <div class="pk-qty">${QTY_CHIPS[k].map(q => `<button data-q="${q}" class="${cur.qty!=null && Math.abs(cur.qty-q)<1e-6?'on':''}">${esc(fmtAmount(q, cur.unit))}</button>`).join('')}</div>
+      <div class="pk-custom"><input class="pkIn" inputmode="decimal" placeholder="その他（例: 1.5 / 1と1/2 / 120）"><button class="primary pkOk">決定</button></div>`}`;
+    const inp = pk.querySelector('.pkIn');
+    if (inp) {
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitInput(); } });
+      if (matchMedia('(pointer:fine)').matches) setTimeout(() => inp.focus(), 0);
+    }
+    place();
+  }
+  function commitInput(){
+    const inp = pk.querySelector('.pkIn');
+    const v = inp ? inp.value.trim() : '';
+    if (!v) { done(); return; }
+    const q = parseQty(v);
+    if (q == null || isNaN(q) || q < 0) { inp.classList.add('bad'); inp.select(); return; }
+    cur.qty = r3(q); done();
+  }
+  function place(){
+    if (sheet) return;
+    const r = anchor.getBoundingClientRect(); const w = pk.offsetWidth, h = pk.offsetHeight;
+    const left = Math.min(Math.max(8, r.left + r.width/2 - w/2), innerWidth - w - 8);
+    let top = r.bottom + 6; if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    pk.style.left = left + 'px'; pk.style.top = top + 'px';
+  }
+  pk.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.more) { showAllUnits = true; render(); return; }
+    if (b.dataset.u) {
+      const u = b.dataset.u, oldK = unitKind(cur.unit);
+      cur.unit = u;
+      if (unitKind(u) === 'free') { cur.qty = null; done(); return; }
+      if (unitKind(u) !== oldK) cur.qty = null;
+      render(); return;
+    }
+    if (b.dataset.q) { cur.qty = r3(+b.dataset.q); done(); return; }
+    if (b.classList.contains('pkOk')) commitInput();
+  });
+  render();
+}
+
+/* =========================================================
+   画面の描画
+   ========================================================= */
+const plan = { past:0, ahead:14 };
+const TABS = [['plan','📅 献立'],['pantry','🧊 在庫'],['shop','🛒 買い出し']];
+
+function render(){
+  sync.dirty = false;
+  const sh = computeShop();
+  const n = sh.buy.filter(b => !state.shopChecked[b.key]).length + sh.extras.filter(x => !state.shopChecked[x.key]).length;
+  $('#tabs').innerHTML = TABS.map(([k,l]) => `<button data-act="tab" data-tab="${k}" class="${state.tab===k?'on':''}">${l}${k==='shop' && n ? `<span class="cnt">${n}</span>` : ''}</button>`).join('');
+  acHide();
+  if (state.tab === 'pantry') renderPantry();
+  else if (state.tab === 'shop') renderShop(sh);
+  else renderPlan();
+}
+
+/* ---------- 献立 ---------- */
+function renderPlan(){
+  const t0 = new Date(); t0.setHours(0,0,0,0);
+  const today = ymd(t0);
+  const byDate = {};
+  for (const m of state.meals) (byDate[m.date] ||= []).push(m);
+  const pastDates = Object.keys(byDate).filter(d => d < today);
+  const from = plan.past ? -plan.past : 0;
+  const days = [];
+  for (let i = from; i < plan.ahead; i++) days.push(addDays(t0, i));
+  const REL = { 0:'今日', 1:'明日', 2:'明後日' };
+  const dayHtml = d => {
+    const ds = ymd(d), diff = Math.round((d - t0) / 86400000);
+    const meals = (byDate[ds] || []).sort((a,b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot));
+    const wcls = d.getDay()===0 ? 'sun' : d.getDay()===6 ? 'sat' : '';
+    const head = `<div class="dhead"><span class="dd">${md(d)}</span><span class="wd ${wcls}">(${WD[d.getDay()]})</span>${diff===0 ? '<span class="badge">今日</span>' : REL[diff] ? `<span class="rel">${REL[diff]}</span>` : ''}</div>`;
+    if (!meals.length) return `<div class="day empty ${diff<0?'past':''}">${head}<button class="addmeal" data-act="new" data-date="${ds}">＋ 追加</button></div>`;
+    return `<div class="day ${diff===0?'today':''} ${diff<0?'past':''}">${head}
+      ${meals.map(m => {
+        const miss = m.done ? [] : m.items.filter(it => !pantryHas(it.name)).map(it => it.name);
+        return `<div class="meal ${m.done?'done':''}" data-act="edit" data-id="${m.id}">
+        <div class="mtop"><span class="slot s-${m.slot}">${m.slot}</span><span class="mname">${esc(m.name || '(名前なし)')}</span>
+          <button class="donebtn" data-act="done" data-id="${m.id}" aria-label="作った">✓</button></div>
+        ${m.items.length ? `<div class="chips">${m.items.map(it => `<span class="chip ${pantryHas(it.name)?'have':''}">${esc(it.name)}</span>`).join('')}</div>` : ''}
+        ${miss.length ? `<div class="miss">在庫なし ${miss.length}品</div>` : ''}
+      </div>`; }).join('')}
+      <button class="addmeal" data-act="new" data-date="${ds}">＋ 料理を追加</button>
+    </div>`;
+  };
+  $('#main').innerHTML = `
+    ${state.meals.length ? '' : '<div class="notice">👋 日付の「＋ 追加」から献立を入れてみましょう。料理名に「カレー」「生姜焼き」などと打つと、材料がまとめて入ります。</div>'}
+    ${plan.past ? '' : `<button class="morebtn" data-act="ppast">▲ 過去の日を表示${pastDates.length ? `（${pastDates.length}日分の献立あり）` : ''}</button>`}
+    <div class="days">${days.map(dayHtml).join('')}</div>
+    <button class="morebtn" data-act="pmore">▼ さらに先の日を表示</button>
+    <div class="legend">材料の色：<span class="chip have">緑</span>＝在庫にある　<span class="chip">灰</span>＝在庫にない<br>✓ を押すと「作った」になり、在庫から材料を差し引けます</div>`;
+}
+
+function toggleDone(id){
+  const m = state.meals.find(x => x.id === id); if (!m) return;
+  if (m.done) {
+    const had = (m.consumed || []).length > 0;
+    restore(m.consumed); m.done = false; m.consumed = [];
+    save(); render(); toast(had ? '取り消して在庫を戻しました' : '「作った」を取り消しました');
+    return;
+  }
+  const usable = m.items.filter(i => i.qty != null && state.pantry.some(p => p.name === i.name && p.unit === i.unit && p.qty > 0));
+  if (!usable.length) { m.done = true; m.consumed = []; save(); render(); toast(`「${m.name||'料理'}」を作った済みにしました`); return; }
+  confirmBox(`「${m.name || '料理'}」を作った済みにします。\n在庫から材料（${usable.map(i=>i.name).join('・')}）を差し引きますか？`, ['差し引く','済みにするだけ'], ch => {
+    m.done = true; m.consumed = ch === 0 ? consume(m.items) : [];
+    save(); render(); toast(ch === 0 ? '在庫から差し引きました' : '作った済みにしました');
+  });
+}
+
+/* ---------- 料理の入力画面 ---------- */
+function openEditor(meal, date){
+  const isNew = !meal;
+  const ed = meal ? clone(meal) : { id:uid(), date: date || ymd(new Date()), slot:'夜', name:'', items:[], memo:'', done:false, consumed:[] };
+  const blank = () => ({ name:'', qty:null, unit:'' });
+  if (!ed.items.length || ed.items[ed.items.length-1].name) ed.items.push(blank());
+
+  const M = openModal(`
+    <div class="mhead"><h2>${isNew ? '料理を追加' : '料理を編集'}</h2><button class="x" data-close>×</button></div>
+    <div class="mbody">
+      <div class="row2">
+        <div><label class="lbl">日付</label><input type="date" class="edDate"></div>
+        <div><div class="lbl">食事</div><div class="seg edSlot">${SLOTS.map(s => `<button data-slot="${s}">${s}</button>`).join('')}</div></div>
+      </div>
+      <label class="lbl">料理名 <span class="hint">（前に作った料理・ひな形は候補に出て、材料が自動で入ります）</span></label>
+      <input class="edName" placeholder="例：カレーライス">
+      <div class="quick edQuick"></div>
+      <div class="lbl">材料 <span class="hint">名前を入れて候補をタップ（または Enter）→ 量をタップ</span></div>
+      <div class="edRows"></div>
+      <div class="inl"><button class="edAdd">＋ 材料を追加</button><button class="edImpBtn">📋 文章から取り込み</button></div>
+      <div class="importbox" hidden>
+        <div class="hint" style="margin-bottom:4px">レシピサイトの材料欄などを貼り付けてください（1行に1つ。例：「玉ねぎ 1個」「醤油 大さじ2」）</div>
+        <textarea class="edImpTxt" rows="5" placeholder="玉ねぎ　1/2個&#10;豚バラ肉　200g&#10;醤油　大さじ2&#10;塩　少々"></textarea>
+        <div class="inl"><button class="primary edImpGo">取り込む</button><button class="edImpCancel">閉じる</button></div>
+      </div>
+      <label class="lbl">メモ（作り方・URLなど）</label>
+      <textarea class="edMemo" rows="3"></textarea>
+    </div>
+    <div class="mfoot">${isNew ? '' : '<button class="danger edDel">削除</button>'}<span class="sp"></span><button data-close>キャンセル</button><button class="primary edSave">保存</button></div>`);
+  const root = M.el;
+  const dateIn = $('.edDate', root), nameIn = $('.edName', root), memoIn = $('.edMemo', root), rowsEl = $('.edRows', root), quickEl = $('.edQuick', root);
+  dateIn.value = ed.date; nameIn.value = ed.name; memoIn.value = ed.memo || '';
+
+  const renderSlot = () => $$('.edSlot button', root).forEach(b => b.classList.toggle('on', b.dataset.slot === ed.slot));
+  renderSlot();
+  $('.edSlot', root).addEventListener('click', e => { const b = e.target.closest('[data-slot]'); if (b) { ed.slot = b.dataset.slot; renderSlot(); } });
+
+  function renderQuick(){
+    if (nameIn.value.trim() || ed.items.some(i => i.name)) { quickEl.innerHTML = ''; return; }
+    const names = recipeNames().slice(0, 12);
+    quickEl.innerHTML = `<span class="qt">よく作る：</span>` + names.map(n => `<button data-r="${esc(n)}">${esc(n)}</button>`).join('');
+  }
+  quickEl.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) applyRecipe(b.dataset.r); });
+
+  function applyRecipe(name){
+    const rec = getRecipe(name); if (!rec) return;
+    ed.name = name; nameIn.value = name;
+    const filled = ed.items.filter(i => i.name.trim());
+    if (!filled.length) ed.items = clone(rec.items);
+    else { for (const it of rec.items) if (!filled.some(f => f.name === it.name)) filled.push(clone(it)); ed.items = filled; }
+    ed.items.push(blank());
+    if (!memoIn.value.trim() && rec.memo) memoIn.value = rec.memo;
+    renderRows(); renderQuick();
+    toast(`「${name}」の材料を入れました。量は自由に変更できます`);
+  }
+  attachAC(nameIn, { source: recipeSource, onPick: n => applyRecipe(n), onEnter: () => { const f = $('input', rowsEl); if (f) f.focus(); } });
+  nameIn.addEventListener('input', renderQuick);
+
+  function focusRow(i){ const inp = $$('.irow input', rowsEl)[i]; if (inp) inp.focus(); }
+  function next(i){
+    if (i >= ed.items.length - 1) { ed.items.push(blank()); renderRows(); }
+    focusRow(i + 1);
+  }
+  function renderRows(){
+    rowsEl.innerHTML = '';
+    ed.items.forEach((it, i) => {
+      const row = document.createElement('div'); row.className = 'irow';
+      const inp = document.createElement('input'); inp.value = it.name; inp.placeholder = '材料名（例：「白」→ 白菜・白ねぎ…）';
+      const amt = document.createElement('button');
+      const del = document.createElement('button'); del.className = 'idel'; del.textContent = '×'; del.title = '削除';
+      const upd = () => { amt.className = 'amt' + (it.unit ? '' : ' empty'); amt.textContent = it.unit ? fmtAmount(it.qty, it.unit) : '量'; };
+      upd();
+      const pick = () => openPicker(amt, it, () => { upd(); next(i); });
+      inp.addEventListener('input', () => { it.name = inp.value; renderQuick(); });
+      const inpWrap = attachAC(inp, {
+        source: ingSource,
+        onPick: ing => { it.name = ing.name; inp.value = ing.name; if (it.qty == null) it.unit = ing.unit; pick(); },
+        onEnter: () => { it.name = canonName(inp.value); inp.value = it.name; if (!it.name) return; if (it.qty == null) it.unit = defUnit(it.name); pick(); },
+        onBlur: () => { const c = canonName(inp.value); if (c !== inp.value.trim()) { inp.value = c; it.name = c; } }
+      });
+      amt.addEventListener('click', () => { it.name = canonName(inp.value); inp.value = it.name; if (!it.unit) it.unit = defUnit(it.name); openPicker(amt, it, upd); });
+      del.addEventListener('click', () => { ed.items.splice(i, 1); if (!ed.items.length) ed.items.push(blank()); renderRows(); renderQuick(); });
+      row.append(inpWrap, amt, del); rowsEl.appendChild(row);
+    });
+  }
+  renderRows(); renderQuick();
+
+  $('.edAdd', root).addEventListener('click', () => {
+    const last = ed.items[ed.items.length - 1];
+    if (last && !last.name.trim()) { focusRow(ed.items.length - 1); return; }
+    ed.items.push(blank()); renderRows(); focusRow(ed.items.length - 1);
+  });
+  const impBox = $('.importbox', root);
+  $('.edImpBtn', root).addEventListener('click', () => { impBox.hidden = !impBox.hidden; if (!impBox.hidden) $('.edImpTxt', root).focus(); });
+  $('.edImpCancel', root).addEventListener('click', () => impBox.hidden = true);
+  $('.edImpGo', root).addEventListener('click', () => {
+    const lines = $('.edImpTxt', root).value.split(/\r?\n/);
+    const got = lines.map(parseLine).filter(Boolean);
+    if (!got.length) { toast('材料を読み取れませんでした'); return; }
+    ed.items = ed.items.filter(i => i.name.trim()).concat(got); ed.items.push(blank());
+    $('.edImpTxt', root).value = ''; impBox.hidden = true;
+    renderRows(); renderQuick(); toast(`${got.length}件の材料を取り込みました`);
+  });
+
+  if (!isNew) $('.edDel', root).addEventListener('click', () => confirmBox(`「${ed.name || '料理'}」を献立から削除しますか？`, ['削除'], () => {
+    state.meals = state.meals.filter(m => m.id !== ed.id); save(); M.close(); render(); toast('削除しました');
+  }, true));
+
+  $('.edSave', root).addEventListener('click', () => {
+    ed.name = nameIn.value.trim(); ed.date = dateIn.value || ed.date; ed.memo = memoIn.value.trim();
+    ed.items = ed.items.map(i => ({ ...i, name: canonName(i.name) })).filter(i => i.name)
+                       .map(i => ({ name:i.name, qty:i.qty ?? null, unit: i.unit || defUnit(i.name) }));
+    if (!ed.name && !ed.items.length) { toast('料理名か材料を入力してください'); return; }
+    for (const it of ed.items) { learn(it.name, it.unit); bumpUsage(it.name); }
+    if (ed.name) {
+      const prev = state.library[ed.name];
+      state.library[ed.name] = { items: clone(ed.items), memo: ed.memo, count: (prev?.count || 0) + (isNew ? 1 : 0) || 1 };
+    }
+    const idx = state.meals.findIndex(m => m.id === ed.id);
+    if (idx >= 0) state.meals[idx] = ed; else state.meals.push(ed);
+    save(); M.close(); render(); toast('保存しました');
+  });
+
+  if (isNew) setTimeout(() => nameIn.focus(), 50);
+}
+
+const UNIT_RE = [...UNITS.filter(u => unitKind(u) !== 'free' && !PREFIX_UNITS.includes(u)), 'cc', 'グラム', 'kg', 'こ', 'コ']
+  .sort((a,b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const SKIP_WORDS = ['材料','調味料','合わせ調味料','a','b','c','たれ','ソースの材料'];
+function parseLine(line){
+  let s = String(line).normalize('NFKC').replace(/[（(【\[][^）)】\]]*[）)】\]]/g, '').replace(/^[\s・●○◎◇◆■□★☆\-*•▪︎]+/, '').trim();
+  if (!s) return null;
+  let name = s, qty = null, unit = '', m;
+  if ((m = s.match(/(大さじ|小さじ|カップ)\s*([0-9][0-9\/\.と ]*)?\s*(?:杯)?\s*$/))) { unit = m[1]; qty = m[2] ? parseQty(m[2]) : 1; name = s.slice(0, m.index); }
+  else if ((m = s.match(/(少々|適量|少量|ひとつまみ|適宜|お好みで)\s*$/))) { unit = ['適量','適宜','お好みで'].includes(m[1]) ? '適量' : '少々'; name = s.slice(0, m.index); }
+  else if ((m = s.match(new RegExp('([0-9][0-9\\/\\.と ]*)\\s*(' + UNIT_RE + ')?\\s*$')))) {
+    qty = parseQty(m[1]); unit = m[2] || '';
+    if (unit === 'cc') unit = 'ml'; if (unit === 'グラム') unit = 'g'; if (unit === 'こ' || unit === 'コ') unit = '個';
+    if (unit === 'kg') { unit = 'g'; qty = qty * 1000; }
+    name = s.slice(0, m.index);
+  }
+  name = name.replace(/[\s…‥:：・\.\-〜~]+$/, '').trim();
+  if (!name || SKIP_WORDS.includes(norm(name))) return null;
+  name = canonName(name);
+  if (qty != null && isNaN(qty)) qty = null;
+  if (!unit) unit = defUnit(name);
+  if (unitKind(unit) === 'free') qty = null;
+  return { name, qty: qty == null ? null : r3(qty), unit };
+}
+
+/* ---------- 在庫 ---------- */
+let pNew = { name:'', qty:null, unit:'' };
+function renderPantry(){
+  const { start, end } = shopRange();
+  const planned = new Set();
+  for (const m of state.meals) if (!m.done && m.date >= start && m.date <= end) for (const it of m.items) planned.add(it.name);
+  const groups = {};
+  for (const p of state.pantry) (groups[catOf(p.name)] ||= []).push(p);
+  const outN = state.pantry.filter(p => p.qty === 0).length;
+  const body = CATS.filter(c => groups[c]).map(c => `<div class="pgroup" data-g>
+      <div class="ptitle">${esc(c)}<span>${groups[c].length}</span></div>
+      ${groups[c].sort((a,b) => a.name.localeCompare(b.name,'ja')).map(p => `<div class="prow ${p.qty===0?'out':''}" data-n="${esc(norm(p.name))}" data-r="${esc(getIng(p.name)?.r || '')}">
+        <span class="pname" data-act="pinfo" data-id="${p.id}">${esc(p.name)}${planned.has(p.name) ? '<small>献立で使う</small>' : ''}</span>
+        <button class="pm" data-act="pminus" data-id="${p.id}">−</button>
+        <button class="amt" data-act="pamt" data-id="${p.id}">${esc(fmtPantry(p))}</button>
+        <button class="pm" data-act="pplus" data-id="${p.id}">＋</button>
+        <button class="idel" data-act="pdel" data-id="${p.id}" title="削除">×</button>
+      </div>`).join('')}
+    </div>`).join('');
+  $('#main').innerHTML = `
+    <div class="card">
+      <div class="addbar"><input id="pName" placeholder="家にある食材を追加（例：「たま」→ 玉ねぎ・卵）"><button class="amt empty" id="pAmt">量</button><button class="primary" id="pAdd">追加</button></div>
+      <div class="hint" style="margin-top:6px;color:var(--sub)">候補をタップ → 量をタップで登録完了。量がわからない物は「適量」にすると「あり」になります。</div>
+    </div>
+    <div class="toolbar" style="margin-top:10px">
+      <input id="pFilter" placeholder="🔍 在庫を絞り込み" style="max-width:260px">
+      <span class="sp"></span>
+      <span style="color:var(--sub);font-size:13px">在庫 ${state.pantry.length}品${outN ? `（切れ ${outN}品）` : ''}</span>
+    </div>
+    ${state.pantry.length ? `<div class="pgroups">${body}</div>` : '<div class="empty-msg">まだ在庫が登録されていません。<br>冷蔵庫・冷凍庫・棚にある食材や調味料を追加しましょう。</div>'}
+    <div class="legend">「−」で0にすると「切れ」として残り、買い出しモードの「在庫切れ」に表示されます（不要なら × で削除）。食材名をタップで分類を変更できます。</div>`;
+
+  const inp = $('#pName'), amt = $('#pAmt');
+  inp.value = pNew.name;
+  const upd = () => { amt.className = 'amt' + (pNew.unit ? '' : ' empty'); amt.textContent = pNew.unit ? fmtAmount(pNew.qty, pNew.unit) : '量'; };
+  upd();
+  const commit = () => {
+    pNew.name = canonName(inp.value || pNew.name);
+    if (!pNew.name) { inp.focus(); return; }
+    const unit = pNew.unit || defUnit(pNew.name);
+    addToPantry(pNew.name, pNew.qty, unit); bumpUsage(pNew.name);
+    const nm = pNew.name;
+    pNew = { name:'', qty:null, unit:'' };
+    save(); render(); toast(`${nm} を在庫に追加しました`);
+    $('#pName')?.focus();
+  };
+  inp.addEventListener('input', () => { pNew.name = inp.value; });
+  attachAC(inp, {
+    source: ingSource,
+    onPick: it => { pNew.name = it.name; inp.value = it.name; if (pNew.qty == null) pNew.unit = it.unit; upd(); openPicker(amt, pNew, commit); },
+    onEnter: () => { pNew.name = canonName(inp.value); inp.value = pNew.name; if (!pNew.name) return; if (!pNew.unit) pNew.unit = defUnit(pNew.name); upd(); openPicker(amt, pNew, commit); }
+  });
+  amt.addEventListener('click', () => { pNew.name = canonName(inp.value); if (!pNew.unit) pNew.unit = defUnit(pNew.name); openPicker(amt, pNew, upd); });
+  $('#pAdd').addEventListener('click', commit);
+  $('#pFilter').addEventListener('input', e => {
+    const q = norm(e.target.value);
+    $$('.prow').forEach(r => r.hidden = !!q && !r.dataset.n.includes(q) && !r.dataset.r.includes(q));
+    $$('.pgroup').forEach(g => g.hidden = !g.querySelector('.prow:not([hidden])'));
+  });
+}
+function stepPantry(p, dir){
+  const k = unitKind(p.unit);
+  if (p.qty == null) { if (dir < 0) p.qty = 0; return; }
+  if (p.qty === 0 && dir > 0 && k === 'free') { p.qty = null; return; }
+  const st = (k === 'g' || k === 'ml') ? 50 : 1;
+  if (dir < 0) p.qty = p.qty > st ? r3(p.qty - st) : 0;
+  else p.qty = r3(p.qty + st);
+}
+function openCatPicker(p){
+  const ing = getIng(p.name);
+  const cur = catOf(p.name);
+  const M = openModal(`<div class="mhead"><h2>${esc(p.name)} の分類</h2><button class="x" data-close>×</button></div>
+    <div class="mbody"><div class="catpick">${CATS.map(c => `<button data-c="${esc(c)}" class="${c===cur?'on':''}">${esc(c)}</button>`).join('')}</div>
+    <div class="hint" style="margin-top:10px;color:var(--sub)">分類は買い出しモードでの並び順（売り場ごと）に使われます。</div></div>`, 'small');
+  M.el.addEventListener('click', e => {
+    const b = e.target.closest('[data-c]'); if (!b) return;
+    state.custom[p.name] = { ...(ing || { name:p.name, unit:p.unit, r:norm(p.name) }), cat: b.dataset.c };
+    save(); M.close(); render();
+  });
+}
+
+/* ---------- 買い出し ---------- */
+function shopRange(){
+  const s = new Date(); const e = addDays(s, state.shopDays - 1);
+  return { start: ymd(s), end: ymd(e), s, e };
+}
+function computeShop(){
+  const { start, end } = shopRange();
+  const meals = state.meals.filter(m => m.date >= start && m.date <= end && !m.done);
+  const need = new Map();
+  for (const m of meals) for (const it of m.items) {
+    if (!it.name) continue;
+    const unit = it.unit || defUnit(it.name);
+    const free = unitKind(unit) === 'free' || it.qty == null;
+    const key = it.name + '|' + (unitKind(unit) === 'free' ? '*' : unit);
+    let e = need.get(key);
+    if (!e) { e = { name:it.name, unit, qty:0, hasNum:false, dishes:new Set() }; need.set(key, e); }
+    if (!free) { e.qty = r3(e.qty + it.qty); e.hasNum = true; }
+    e.dishes.add(m.name || '(名前なし)');
+  }
+  const buy = [], check = [], ok = [];
+  for (const e0 of need.values()) {
+    const e = { ...e0, dishes:[...e0.dishes] };
+    const ps = pantryOf(e.name).filter(isAvail);
+    const key = 'n:' + e.name + '|' + e.unit;
+    if (!ps.length) { buy.push({ ...e, key, amount: e.hasNum ? e.qty : null }); continue; }
+    if (!e.hasNum) { ok.push({ ...e, have:ps[0] }); continue; }
+    const same = ps.find(p => p.unit === e.unit && p.qty != null);
+    if (same) {
+      if (same.qty >= e.qty - 1e-6) ok.push({ ...e, have:same });
+      else {
+        let a = e.qty - same.qty;
+        if (unitKind(e.unit) === 'count') a = Math.ceil(a*4 - 1e-6) / 4;
+        buy.push({ ...e, key, amount: r3(a), have:same });
+      }
+    } else check.push({ ...e, key:'c:' + e.name + '|' + e.unit, haves:ps });
+  }
+  const needNames = new Set([...need.values()].map(e => e.name));
+  const out = state.pantry.filter(p => p.qty === 0 && !needNames.has(p.name)).map(p => ({ key:'o:' + p.id, name:p.name, unit:p.unit, p }));
+  const extras = state.extras.map(x => ({ ...x, key:'e:' + x.id }));
+  return { meals, buy, check, ok, out, extras };
+}
+
+let xNew = { name:'', qty:null, unit:'' };
+function renderShop(sh){
+  const { s, e } = shopRange();
+  const C = state.shopChecked;
+  const row = (key, name, amt, sub, del) => `<div class="srow ${C[key]?'checked':''}" data-act="scheck" data-key="${esc(key)}">
+      <span class="box"></span><span class="sname">${esc(name)}</span><span class="samt">${esc(amt)}</span>${del ? `<button class="idel" data-act="xdel" data-id="${del}">×</button>` : '<span></span>'}
+      ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}</div>`;
+  const sortChecked = arr => arr.slice().sort((a,b) => (C[a.key]?1:0) - (C[b.key]?1:0));
+  const dishTxt = d => d.slice(0,3).join('・') + (d.length > 3 ? ` ほか${d.length-3}品` : '');
+
+  const groups = {};
+  for (const b of sh.buy) (groups[catOf(b.name)] ||= []).push(b);
+  const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}</div>` + sortChecked(groups[c]).map(b =>
+    row(b.key, b.name, b.amount == null ? (unitKind(b.unit)==='free' ? b.unit : '量未設定') : fmtAmount(b.amount, b.unit),
+        dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.unit)}）` : ''))).join('')).join('');
+  const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, '要確認', `必要 ${fmtAmount(c.qty, c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
+  const outHtml = sortChecked(sh.out).map(o => row(o.key, o.name, '在庫切れ', catOf(o.name))).join('');
+  const extraHtml = sortChecked(sh.extras).map(x => row(x.key, x.name, x.unit ? fmtAmount(x.qty, x.unit) : '', '', x.id)).join('');
+  const okHtml = sh.ok.map(o => `<div class="okrow"><span>${esc(o.name)}　<small style="color:var(--sub)">必要 ${esc(o.hasNum ? fmtAmount(o.qty,o.unit) : o.unit)}</small></span><span>在庫 ${esc(fmtPantry(o.have))}</span></div>`).join('');
+
+  const all = [...sh.buy, ...sh.check, ...sh.out, ...sh.extras];
+  const checkedN = all.filter(x => C[x.key]).length;
+  const remain = sh.buy.filter(b => !C[b.key]).length + sh.extras.filter(x => !C[x.key]).length;
+
+  $('#main').innerHTML = `<div class="shop">
+    <div class="card shop-head">
+      <b style="font-size:17px;flex:1">🛒 買い出しモード</b>
+      ${'wakeLock' in navigator ? `<button data-act="wake" class="${wakeLock ? 'primary' : ''}" style="font-size:13px">${wakeLock ? '☀ 画面ON中' : '☀ 画面を消さない'}</button>` : ''}
+      <div class="seg">${[[1,'今日'],[3,'3日'],[7,'1週間'],[14,'2週間']].map(([d,l]) => `<button data-act="sdays" data-days="${d}" class="${state.shopDays===d?'on':''}">${l}</button>`).join('')}</div>
+      <div class="shop-sum">${mdw(s)}${state.shopDays>1 ? ' 〜 ' + mdw(e) : ''} の献立 <b>${sh.meals.length}品</b> を在庫と照合 ／ 買うもの残り <b style="color:var(--ng)">${remain}品</b></div>
+    </div>
+
+    <div class="sect">
+      <h3>買うもの <span class="desc">在庫に無い・足りない材料（売り場順）</span></h3>
+      ${sh.buy.length ? buyHtml : (sh.meals.length ? '<div class="allgood">🎉 献立の材料はすべて在庫でそろっています</div>' : '<div class="empty-msg">この期間の献立がまだありません。<br>「📅 献立」タブで料理を入れると、足りない材料がここに出ます。</div>')}
+    </div>
+
+    <div class="sect">
+      <h3>献立以外で買うもの</h3>
+      ${extraHtml}
+      <div class="addbar"><input id="xName" placeholder="例：牛乳、卵、ティッシュ…"><button class="amt empty" id="xAmt">量</button><button id="xAdd">追加</button></div>
+    </div>
+
+    ${sh.check.length ? `<div class="sect warn"><h3>⚠ 在庫はあるけど量を確認 <span class="desc">単位が違うので自動で計算できなかった物（足りなければ買う）</span></h3>${checkHtml}</div>` : ''}
+    ${sh.out.length ? `<div class="sect opt"><h3>在庫切れ <span class="desc">在庫で「切れ」になっている物</span></h3>${outHtml}</div>` : ''}
+    ${sh.ok.length ? `<details class="okbox"><summary>✅ 在庫で足りている材料（${sh.ok.length}品）</summary>${okHtml}</details>` : ''}
+  </div>
+  ${checkedN ? `<div class="floatbar"><button class="primary" data-act="sapply">✓ チェックした ${checkedN}品を在庫に追加</button></div>` : ''}`;
+
+  const inp = $('#xName'), amt = $('#xAmt');
+  inp.value = xNew.name;
+  const upd = () => { amt.className = 'amt' + (xNew.unit ? '' : ' empty'); amt.textContent = xNew.unit ? fmtAmount(xNew.qty, xNew.unit) : '量'; };
+  upd();
+  const commit = () => {
+    const name = canonName(inp.value || xNew.name); if (!name) { inp.focus(); return; }
+    state.extras.push({ id:uid(), name, qty:xNew.qty, unit:xNew.unit });
+    xNew = { name:'', qty:null, unit:'' }; save(); render(); $('#xName')?.focus();
+  };
+  inp.addEventListener('input', () => { xNew.name = inp.value; });
+  attachAC(inp, {
+    source: ingSource,
+    onPick: it => { xNew.name = it.name; inp.value = it.name; if (xNew.qty == null) xNew.unit = it.unit; upd(); openPicker(amt, xNew, commit); },
+    onEnter: commit
+  });
+  amt.addEventListener('click', () => { xNew.name = canonName(inp.value); if (!xNew.unit) xNew.unit = defUnit(xNew.name); openPicker(amt, xNew, upd); });
+  $('#xAdd').addEventListener('click', commit);
+}
+let wakeLock = null;
+async function toggleWake(){
+  if (wakeLock) { try { await wakeLock.release(); } catch(e) {} wakeLock = null; render(); return; }
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; if (state.tab === 'shop') render(); });
+    toast('買い物中は画面が消えません');
+  } catch(e) { wakeLock = null; toast('この端末では使えませんでした'); }
+  render();
+}
+function applyShopping(){
+  const sh = computeShop(), C = state.shopChecked; let n = 0;
+  for (const b of sh.buy) if (C[b.key]) { addToPantry(b.name, b.amount, b.unit); n++; }
+  for (const c of sh.check) if (C[c.key]) {
+    const p = c.haves.find(p => p.qty != null && unitKind(p.unit) === 'count');
+    if (p) p.qty = r3(p.qty + 1); n++;
+  }
+  for (const o of sh.out) if (C[o.key]) { o.p.qty = null; n++; }
+  const keep = [];
+  for (const x of state.extras) {
+    if (C['e:' + x.id]) { if (getIng(x.name)) addToPantry(x.name, x.qty, x.unit || defUnit(x.name)); n++; }
+    else keep.push(x);
+  }
+  state.extras = keep; state.shopChecked = {};
+  save(); render(); toast(`${n}品を在庫に反映しました`);
+}
+
+/* ---------- 設定 ---------- */
+function openSettings(){
+  const libs = Object.keys(state.library).sort((a,b) => (state.library[b].count||0) - (state.library[a].count||0));
+  const M = openModal(`<div class="mhead"><h2>設定・バックアップ</h2><button class="x" data-close>×</button></div>
+    <div class="mbody">
+      <div class="lbl">データの保存について</div>
+      <div class="hint" style="color:var(--sub)">${sync.db
+        ? 'データはクラウド（Claude）に自動保存され、PCとiPhoneで同じ内容が見られます。念のため、ときどき「書き出し」でバックアップしておくと安心です。'
+        : 'データはこのiPhoneの中に自動保存されています（ネット接続なしでも使えます）。機種変更やSafariのデータ削除に備えて、ときどき「書き出し」でバックアップし、「ファイル」アプリやLINEなどに保存しておいてください。'}</div>
+      <div class="inl" style="margin-top:8px"><button class="primary sExp">💾 バックアップを書き出し</button><button class="sImp">📂 バックアップを読み込み</button><input type="file" class="sFile" accept=".json,application/json" hidden></div>
+      <div class="lbl">保存済みの料理（${libs.length}品）</div>
+      ${libs.length ? `<div class="liblist">${libs.map(n => `<div class="libitem"><span>${esc(n)} <small>材料${state.library[n].items.length}品・${state.library[n].count||0}回</small></span><button class="idel" data-lib="${esc(n)}">×</button></div>`).join('')}</div>` : '<div class="hint" style="color:var(--sub)">料理を保存すると、ここに貯まり次回から候補に出ます。</div>'}
+      <div class="lbl">リセット</div>
+      <button class="danger sReset">すべてのデータを削除</button>
+    </div>`);
+  const root = M.el;
+  $('.sExp', root).addEventListener('click', async () => {
+    const json = JSON.stringify(state, null, 1);
+    const filename = `kondate-backup-${ymd(new Date())}.json`;
+    let dl = null;
+    if (window.claude && typeof window.claude.use === 'function') { try { dl = await window.claude.use('downloads'); } catch(e) {} }
+    if (dl) {
+      try { await dl.save({ filename, data: json }); toast('バックアップを保存しました'); }
+      catch(e) { toast(e && e.code === 'declined' ? '保存をキャンセルしました' : 'この画面では保存できませんでした'); }
+      return;
+    }
+    if (window.claude) { toast('この画面では保存できませんでした'); return; }
+    /* iPhone：共有メニューから「ファイルに保存」やLINE・メールに送れる */
+    try {
+      const file = new File([json], filename, { type:'application/json' });
+      if (navigator.canShare && navigator.canShare({ files:[file] })) {
+        await navigator.share({ files:[file], title:'献立バックアップ' });
+        toast('バックアップを送りました'); return;
+      }
+    } catch(e) { if (e && e.name === 'AbortError') { toast('キャンセルしました'); return; } }
+    const blob = new Blob([json], { type:'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('.sImp', root).addEventListener('click', () => $('.sFile', root).click());
+  $('.sFile', root).addEventListener('change', ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const data = JSON.parse(rd.result);
+        if (!data || !Array.isArray(data.meals)) throw 0;
+        confirmBox('今のデータをバックアップの内容で置き換えます。よろしいですか？', ['置き換える'], () => {
+          state = Object.assign(defaultState(), data); save(); M.close(); render(); toast('読み込みました');
+        });
+      } catch(e) { toast('このファイルは読み込めませんでした'); }
+    };
+    rd.readAsText(f);
+  });
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-lib]'); if (!b) return;
+    delete state.library[b.dataset.lib]; save(); M.close(); openSettings();
+  });
+  $('.sReset', root).addEventListener('click', () => confirmBox('献立・在庫・保存した料理など、すべてのデータを削除します。元に戻せません。', ['すべて削除'], () => {
+    state = defaultState(); save(); M.close(); render(); toast('削除しました');
+  }, true));
+}
+
+/* =========================================================
+   クリック操作（まとめて受け付け）
+   ========================================================= */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t) return;
+  if (t.closest('.ov')) return;
+  const a = t.dataset.act, id = t.dataset.id;
+  const p = id ? state.pantry.find(x => x.id === id) : null;
+  switch (a) {
+    case 'tab': state.tab = t.dataset.tab; save(); render(); scrollTo(0,0); break;
+    case 'ppast': plan.past = 14; render(); break;
+    case 'pmore': plan.ahead += 14; render(); break;
+    case 'new': openEditor(null, t.dataset.date); break;
+    case 'edit': openEditor(state.meals.find(m => m.id === id)); break;
+    case 'done': toggleDone(id); break;
+    case 'pminus': if (p) { stepPantry(p, -1); save(); render(); } break;
+    case 'pplus': if (p) { stepPantry(p, 1); save(); render(); } break;
+    case 'pamt': if (p) openPicker(t, p, () => { save(); render(); }); break;
+    case 'pdel': if (p) { state.pantry = state.pantry.filter(x => x !== p); save(); render(); toast(`${p.name} を削除しました`); } break;
+    case 'pinfo': if (p) openCatPicker(p); break;
+    case 'scheck': { const k = t.dataset.key; if (state.shopChecked[k]) delete state.shopChecked[k]; else state.shopChecked[k] = true; save(); render(); break; }
+    case 'xdel': e.stopPropagation(); state.extras = state.extras.filter(x => x.id !== id); save(); render(); break;
+    case 'sdays': state.shopDays = +t.dataset.days; save(); render(); break;
+    case 'sapply': applyShopping(); break;
+    case 'wake': toggleWake(); break;
+    case 'settings': openSettings(); break;
+  }
+});
+
+acInit();
+render();
+setStatus('local');
+document.getElementById('main').addEventListener('focusout', () => {
+  if (!sync.dirty) return;
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (sync.dirty && !(a && a.tagName === 'INPUT' && document.getElementById('main').contains(a)) && !document.querySelector('.pk-ov')) render();
+  }, 300);
+});
+connect();
+/* ホーム画面から開いたとき、オフラインでも動くように */
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.claude) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+/* データを消されにくくするようブラウザにお願いする */
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+</script>
+</body>
+</html>
