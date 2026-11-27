@@ -6,14 +6,14 @@
 const AI_KEY_LS = 'kondate-gemini-key';
 const AI_MODEL_LS = 'kondate-gemini-model';
 /* 「最新（自動）」は上から順に試し、上限・混雑・未対応のときは次へ切り替える */
-const AI_AUTO_ORDER = ['gemini-4-neon','gemini-4-hydrogen','gemini-4-carbon','gemini-4-argon','gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemini-flash-latest','gemini-2.5-flash'];
-const AI_MODELS = [['auto','最新（自動）'],['gemini-pro-latest','Pro'],['gemini-2.5-flash','安定']];
+const AI_AUTO_ORDER = ['gemini-4-neon','gemini-4-hydrogen','gemini-4-carbon','gemini-4-argon','gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemini-flash-latest','gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-flash-lite-latest'];
+const AI_MODELS = [['auto','最新（自動）'],['gemini-pro-latest','Pro'],['gemini-3.8-flash','安定']];
 const AI_COOL_LS = 'kondate-gemini-cool', AI_LAST_LS = 'kondate-gemini-last';
 const aiCool = () => { try { return JSON.parse(localStorage.getItem(AI_COOL_LS)) || {}; } catch(e) { return {}; } };
 function aiSetCool(model, ms){ const c = aiCool(); c[model] = Date.now() + ms; try { localStorage.setItem(AI_COOL_LS, JSON.stringify(c)); } catch(e) {} }
 const aiLastModel = () => { try { return localStorage.getItem(AI_LAST_LS) || ''; } catch(e) { return ''; } };
 const aiKey = () => { try { return localStorage.getItem(AI_KEY_LS) || ''; } catch(e) { return ''; } };
-const aiModel = () => { try { return localStorage.getItem(AI_MODEL_LS) || AI_MODELS[0][0]; } catch(e) { return AI_MODELS[0][0]; } };
+const aiModel = () => { try { const m = localStorage.getItem(AI_MODEL_LS); return (m && m !== 'gemini-2.5-flash') ? m : AI_MODELS[0][0]; } catch(e) { return AI_MODELS[0][0]; } };
 const hasAI = () => !!aiKey();
 
 /* ---------- 返事の形（JSONの型） ---------- */
@@ -66,17 +66,18 @@ async function callGemini(opts){
   const ready = list.filter(m => !(cool[m] > now));
   list = ready.length ? ready : list;
   let lastErr = null;
+  const rank = e => { const c = e && e.code; return c === 503 || c === 500 || c === 'timeout' ? 3 : c === 429 ? 2 : c === 'empty' || c === 'parse' ? 1 : 0; };
   for (const model of list) {
     try {
       const r = await callGeminiOnce(model, key, opts);
       try { localStorage.setItem(AI_LAST_LS, model); } catch(e) {}
       return r;
     } catch(e) {
-      lastErr = e;
+      if (!lastErr || rank(e) >= rank(lastErr)) lastErr = e;
       const c = e && e.code;
       if (c === 429) aiSetCool(model, 6*3600*1000);            /* 上限：6時間は後回し */
       else if (c === 404 || c === 400 && /model/i.test(e.msg || '')) aiSetCool(model, 7*86400*1000); /* 使えないモデル */
-      else if (c === 503 || c === 500 || c === 'empty' || c === 'parse') aiSetCool(model, 3*60*1000); /* 混雑など：3分 */
+      else if (c === 503 || c === 500 || c === 'empty' || c === 'parse' || c === 'timeout') aiSetCool(model, 3*60*1000); /* 混雑・応答なしなど：3分 */
       else throw e;                                            /* キーの誤り・中止・通信切れはすぐ知らせる */
     }
   }
@@ -84,7 +85,9 @@ async function callGemini(opts){
 }
 async function callGeminiOnce(model, key, { parts, schema, temperature=0.4 }){
   aiCtrl = new AbortController();
-  const timer = setTimeout(() => aiCtrl && aiCtrl.abort(), 120000);
+  let timedOut = false;
+  /* 1つのモデルが75秒答えなければ、次のモデルに切り替える */
+  const timer = setTimeout(() => { timedOut = true; aiCtrl && aiCtrl.abort(); }, 75000);
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method:'POST', signal: aiCtrl.signal,
@@ -101,7 +104,7 @@ async function callGeminiOnce(model, key, { parts, schema, temperature=0.4 }){
     if (!text) throw { code:'empty', msg: d.promptFeedback?.blockReason || d.candidates?.[0]?.finishReason || '' };
     try { return JSON.parse(text); } catch(e) { throw { code:'parse' }; }
   } catch(e) {
-    if (e && e.name === 'AbortError') throw { code:'abort' };
+    if (e && e.name === 'AbortError') throw { code: timedOut ? 'timeout' : 'abort' };
     if (e instanceof TypeError) throw { code:'network' };
     throw e;
   } finally { clearTimeout(timer); aiCtrl = null; }
@@ -109,7 +112,8 @@ async function callGeminiOnce(model, key, { parts, schema, temperature=0.4 }){
 function aiErrorText(e){
   const c = e && e.code;
   if (c === 'nokey') return 'GeminiのAPIキーが設定されていません（⚙ 設定 → Gemini）';
-  if (c === 'abort') return '中止しました（または時間切れ）';
+  if (c === 'abort') return '中止しました';
+  if (c === 'timeout') return 'Geminiが混み合っていて時間内に答えが返りませんでした。少し待ってからお試しください';
   if (c === 'network') return 'ネットにつながっていないか、Geminiに接続できませんでした';
   if (c === 400) return /api key/i.test(e.msg || '') ? 'APIキーが正しくないようです（⚙ 設定で確認してください）' : 'Geminiが内容を受け付けませんでした';
   if (c === 401 || c === 403) return 'APIキーが無効か、権限がありません（⚙ 設定で確認してください）';
@@ -138,8 +142,9 @@ function aiNeedKey(){
 function pickImage(){
   return new Promise((resolve) => {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*';
+    inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none'; document.body.appendChild(inp);
     inp.addEventListener('change', () => {
+      inp.remove();
       const f = inp.files && inp.files[0]; if (!f) { resolve(null); return; }
       const url = URL.createObjectURL(f), img = new Image();
       img.onload = () => {
@@ -415,6 +420,124 @@ function showReceipt(rc){
     if (doSpend && !isNaN(total) && total > 0) state.spend.push({ id:uid(), date: $('.rcDate', root).value || todayStr(), amount: Math.round(total), memo: $('.rcStore', root).value.trim() || 'レシート' });
     save(); M.close(); render();
     toast([doPantry ? `${n}品を在庫に追加` : '', doSpend && total > 0 ? `食費 ${yen(total)} を記録` : ''].filter(Boolean).join('・') || '反映しました');
+  });
+}
+
+/* =========================================================
+   ⑥ レシピの画像（クックパッド・YouTubeのスクショなど）から読み込む
+   ========================================================= */
+/* 複数の写真を選んで小さくする */
+function pickImages(){
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.addEventListener('change', async () => {
+      inp.remove();
+      const fs = [...(inp.files || [])].slice(0, 6);
+      if (!fs.length) { resolve([]); return; }
+      if ((inp.files || []).length > 6) toast('写真は6枚までにしました');
+      const out = [];
+      for (const f of fs) out.push(await new Promise(res => {
+        const url = URL.createObjectURL(f), img = new Image();
+        img.onload = () => {
+          const max = 1600, sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(img.naturalWidth * sc); cv.height = Math.round(img.naturalHeight * sc);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          URL.revokeObjectURL(url);
+          res({ mime:'image/jpeg', data: cv.toDataURL('image/jpeg', 0.85).split(',')[1] });
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+        img.src = url;
+      }));
+      const ok = out.filter(Boolean);
+      if (ok.length < out.length) toast('読み込めない写真がありました');
+      resolve(ok);
+    });
+    inp.click();
+  });
+}
+async function readRecipeImages(imgs){
+  const r = await aiRun(`画像${imgs.length}枚からレシピを読み取っています`, () => callGemini({
+    parts: [ ...imgs.map(imgPart), { text:
+`これらの画像は、クックパッド・YouTube（動画の画面や概要欄）・レシピサイト・料理本などのレシピのスクリーンショットです（複数枚のときは同じレシピの続きです）。
+・title：料理名（分からなければ空文字）
+・servings：何人分か（数値。分からなければ null）
+・items：材料と分量をすべて。「A」「★」などのグループ記号や見出しは材料に含めず、中の材料だけを入れます。「塩・こしょう」のように1行に複数の材料があるときは別々の材料に分けます。「適量」「少々」「お好みで」は unit を「適量」「少々」に。
+・steps：作り方の手順（書いてあれば。なければ空）
+・type：主菜・副菜・汁物・主食 のどれか
+${aiRules()}` } ],
+    schema: { type:'OBJECT', properties:{ title:{type:'STRING'}, servings:{type:'NUMBER', nullable:true}, type:{type:'STRING', enum:RECIPE_TYPES},
+      items:{ type:'ARRAY', items:S_ITEM }, steps:{ type:'ARRAY', items:{type:'STRING'} } }, required:['items'] },
+    temperature: 0.1
+  }));
+  if (!r) return null;
+  const items = normItems(r.items);
+  if (!items.length) { toast('画像から材料が見つかりませんでした。材料が写っている画面を選んでください'); return null; }
+  return { name: String(r.title || '').trim(), servings: typeof r.servings === 'number' && r.servings > 0 ? r.servings : null,
+           type: RECIPE_TYPES.includes(r.type) ? r.type : '主菜', items, memo: stepsToMemo(r.steps) };
+}
+/* ボタンから呼ぶ：ctx = 'pantry'（在庫）/ 'editor'（献立の入力画面）/ 'recipe'（レシピ帳） */
+async function openRecipeImageImport(ctx, onUse){
+  if (!hasAI()) { aiNeedKey(); return; }
+  const imgs = await pickImages(); if (!imgs.length) return;
+  const rec = await readRecipeImages(imgs); if (!rec) return;
+  showRecipeImport(rec, ctx, onUse);
+}
+function showRecipeImport(rec, ctx, onUse){
+  const rows = rec.items.map(it => ({ ...it, on:true }));
+  let scale = !!(rec.servings && rec.servings !== state.people);
+  const f = () => scale && rec.servings ? state.people / rec.servings : 1;
+  const finalItems = () => rows.filter(x => x.on).map(x => {
+    const it = { name: canonName(x.name), qty: x.qty, unit: x.unit, per: x.per, perUnit: x.perUnit };
+    if (it.qty != null && f() !== 1 && !x.edited) it.qty = roundQty(it.qty * f(), it.unit);
+    return it;
+  }).filter(x => x.name);
+  const shownQty = x => (x.qty != null && f() !== 1 && !x.edited) ? roundQty(x.qty * f(), x.unit) : x.qty;
+  const draw = () => rows.map((x, i) => {
+    const have = pantryHas(canonName(x.name));
+    return `<div class="mrow"><input type="checkbox" data-on="${i}" ${x.on ? 'checked' : ''}>
+      <span class="sp"><input data-nm="${i}" value="${esc(x.name)}" style="padding:5px 8px;font-size:15px"></span>
+      <span class="tag ${have ? 'ok' : ''}">${have ? '在庫あり' : '在庫なし'}</span>
+      <button class="amt small" data-am="${i}">${esc(amtLabel(shownQty(x), x.unit, x.per, x.perUnit))}</button></div>`;
+  }).join('');
+  const btns = ctx === 'editor' ? '<button class="primary riUse">材料に入れる</button>'
+    : ctx === 'recipe' ? '<button class="riSave">📖 レシピ帳に保存</button><button class="primary riPlan">📅 献立に入れる</button>'
+    : '<button class="riShop">🛒 足りない物を買い出しへ</button><button class="riStock">📦 在庫に追加</button><button class="riSave">📖 レシピ帳に保存</button><button class="primary riPlan">📅 献立に入れる</button>';
+  const M = openModal(`${mhead('📷 レシピ画像の読み取り結果')}<div class="mbody">
+      <label class="lbl" style="margin-top:4px">料理名</label><input class="riName" value="${esc(rec.name)}" placeholder="料理名">
+      ${rec.servings ? `<label class="swrow" style="margin-top:10px"><input type="checkbox" class="riScale" ${scale ? 'checked' : ''}>元のレシピは${rec.servings}人分 → 家族の人数（${state.people}人分）に換算する</label>` : ''}
+      <div class="lbl">材料 <span class="hint">使わない物はチェックを外し、名前や量が違えば直してください</span></div>
+      <div class="riList">${draw()}</div>
+      ${rec.memo ? `<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">作り方（${rec.memo.split('\n').length}手順）</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(rec.memo)}</div></details>` : ''}
+    </div><div class="mfoot"><button data-close>やめる</button><span class="sp"></span>${btns}</div>`, { backdrop:false });
+  const root = M.el, list = $('.riList', root);
+  const redraw = () => { list.innerHTML = draw(); };
+  const name = () => $('.riName', root).value.trim() || rec.name || 'レシピ';
+  const recipe = () => ({ name: name(), type: rec.type, items: finalItems(), memo: rec.memo });
+  const sc = $('.riScale', root); if (sc) sc.addEventListener('change', () => { scale = sc.checked; redraw(); });
+  root.addEventListener('change', e => { const c = e.target.closest('[data-on]'); if (c) rows[+c.dataset.on].on = c.checked; });
+  root.addEventListener('input', e => { const n = e.target.closest('[data-nm]'); if (n) rows[+n.dataset.nm].name = n.value; });
+  root.addEventListener('click', e => {
+    const a = e.target.closest('[data-am]');
+    if (a) { const x = rows[+a.dataset.am]; const tmp = { name: canonName(x.name), qty: shownQty(x), unit: x.unit, per: x.per, perUnit: x.perUnit };
+      openPicker(tmp, () => { x.qty = tmp.qty; x.unit = tmp.unit; x.per = tmp.per; x.perUnit = tmp.perUnit; x.edited = true; redraw(); }); return; }
+    if (e.target.closest('.riUse')) { const r = recipe(); if (!r.items.length) { toast('材料が選ばれていません'); return; } M.close(); onUse && onUse(r); return; }
+    if (e.target.closest('.riSave')) { const r = recipe(); if (!r.items.length) { toast('材料が選ばれていません'); return; } saveAiRecipe({ ...r, items: cleanItems(r.items) }); save(); render(); e.target.closest('.riSave').disabled = true; toast(`「${r.name}」をレシピ帳に保存しました`); return; }
+    if (e.target.closest('.riPlan')) { const r = recipe(); if (!r.items.length) { toast('材料が選ばれていません'); return; } M.close();
+      datePrompt(`「${r.name}」を献立に入れる`, todayStr(), '夜', '次へ', (d, s) => openEditor(null, { date:d, slot:s, ai:r })); return; }
+    if (e.target.closest('.riStock')) {
+      const its = finalItems(); let n = 0;
+      for (const it of its) { const y = toInner(it); const pp = addToPantry(y.name, y.qty, y.unit); if (pp && y.pack) pp.pack = y.pack; bumpUsage(y.name); n++; }
+      save(); render(); e.target.closest('.riStock').disabled = true; toast(`${n}品を在庫に追加しました`); return;
+    }
+    if (e.target.closest('.riShop')) {
+      const its = finalItems().filter(it => !covered(it.name) && unitKind(it.unit) !== 'free');
+      let n = 0;
+      for (const it of its) { if (state.extras.some(x => x.name === it.name)) continue; const sl = SEASON_LIKE(it.name) && ["spoon","free"].includes(unitKind(it.unit)); state.extras.push(sl ? { id:uid(), name:it.name, qty:null, unit:"" } : { id:uid(), name:it.name, qty:it.qty, unit:it.unit, per:it.per, perUnit:it.perUnit }); n++; }
+      save(); render(); e.target.closest('.riShop').disabled = true;
+      toast(n ? `${n}品を買い出しリスト（献立以外で買うもの）に追加しました` : '足りない物はありませんでした'); return;
+    }
   });
 }
 

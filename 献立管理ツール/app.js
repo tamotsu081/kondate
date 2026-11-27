@@ -783,6 +783,7 @@ function openEditor(meal, opt={}){
         <div class="quick edQuick"></div>
         <div class="suggest edCombo"></div>
         <div class="lbl">材料 <span class="hint">名前を打つか空欄をタップ → 量をタップ</span></div>
+        <button class="small edImgRec" style="margin-bottom:8px">📷 レシピの画像から読み込む（クックパッド・YouTubeなど）</button>
         <div class="edRows"></div>
         <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button></div>
         <div class="box2 edImp" hidden>
@@ -930,6 +931,10 @@ function openEditor(meal, opt={}){
     ed.items = ed.items.filter(i => i.name.trim()).concat(items);
     $('.edImpTxt', root).value = ''; impBox.hidden = true; rows.render(); renderQuick(); toast(`${items.length}件の材料を取り込みました`);
   });
+  $('.edImgRec', root).addEventListener('click', () => openRecipeImageImport('editor', r => {
+    if (!nameIn.value.trim() && r.name) { nameIn.value = r.name; }
+    applyAi({ ...r, name: nameIn.value.trim() || r.name });
+  }));
   if (opt.ai) applyAi(opt.ai);
   else if (opt.recipe) applyRecipe(opt.recipe);
   else if (isNew) setTimeout(() => nameIn.focus(), 60);
@@ -971,7 +976,11 @@ function renderPantry(){
   };
   const sortP = arr => arr.sort((a,b) => ((a.exp || '9999') .localeCompare(b.exp || '9999')) || a.name.localeCompare(b.name, 'ja'));
   $('#main').innerHTML = `
-    <div class="card">
+    <div class="card imgcard">
+      <button class="primary" data-act="airecipeimg" data-ctx="pantry" style="width:100%">📷 レシピの画像から材料を読み込む</button>
+      <div class="hint" style="margin-top:6px">クックパッドやYouTube（動画の画面・概要欄）、レシピサイトのスクショから材料を読み取り、在庫・買い出し・献立・レシピ帳に反映できます（Gemini）。</div>
+    </div>
+    <div class="card" style="margin-top:10px">
       <div class="addbar"><input id="pName" placeholder="家にある食材を追加"><button class="amt empty" id="pAmt">量</button><button class="primary" id="pAdd">追加</button></div>
       ${freq.length ? `<div class="freq"><span class="hint" style="align-self:center">よく買う物：</span>${freq.map(n => `<button data-act="pfreq" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
       <div class="inl"><button class="small" id="pBulkBtn">📋 まとめて登録</button><button class="small" data-act="aireceipt">📷 レシートから登録</button></div>
@@ -1357,6 +1366,7 @@ function renderRecipes(){
     .filter(x => !lq || loose(x.r.name).includes(lq) || x.hitIng.length);
   $('#main').innerHTML = `
     <div class="toolbar"><input id="rQ" placeholder="🔍 料理名・材料で検索（例：キャベツ）" value="${esc(rv.q)}" style="flex:1"><button class="primary" data-act="rnew">＋ 新規</button></div>
+    <button data-act="airecipeimg" data-ctx="recipe" style="width:100%;margin-bottom:10px">📷 レシピの画像から読み込む（クックパッド・YouTubeなど）</button>
     <div class="tabs2">${['すべて','★', ...RECIPE_TYPES].map(t => `<button data-act="rtype" data-t="${t}" class="${rv.type===t?'on':''}">${t === '★' ? '★お気に入り' : t}</button>`).join('')}</div>
     <div class="tabs2">${tags.map(t => `<button data-act="rtag" data-t="${esc(t)}" class="${rv.tag===t?'on':''}">#${esc(t)}</button>`).join('')}</div>
     ${list.map(({ r, hitIng }) => {
@@ -1577,6 +1587,7 @@ document.addEventListener('click', e => {
     case 'hints': openHints(); break;
     case 'aiweek': openAiWeek(); break;
     case 'aireceipt': aiReceipt(); break;
+    case 'airecipeimg': openRecipeImageImport(t.dataset.ctx); break;
     case 'new': openEditor(null, { date:t.dataset.date, slot:t.dataset.slot === '他' ? '他' : t.dataset.slot }); break;
     case 'edit': openEditor(state.meals.find(m => m.id === id)); break;
     case 'done': toggleDone(id); break;
