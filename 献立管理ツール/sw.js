@@ -1,7 +1,7 @@
 /* オフラインでも開けるようにするための仕組み（Service Worker）
    アプリを更新したら VERSION の数字を上げる */
-const VERSION = 'kondate-v1';
-const FILES = ['./', './index.html', './manifest.json', './apple-touch-icon.png', './icon-192.png', './icon-512.png'];
+const VERSION = 'kondate-v2.0';
+const FILES = ['./', './index.html', './style.css?v=2.0', './data.js?v=2.0', './app.js?v=2.0', './manifest.json', './apple-touch-icon.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
