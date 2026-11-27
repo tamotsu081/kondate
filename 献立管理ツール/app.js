@@ -1195,7 +1195,6 @@ function computeShop(){
 function isNoStock(key, name){
   const k = (state.shopNoStock || {})[key];
   if (k != null) return k;
-  if ((state.noStockNames || {})[name]) return true;
   return key.startsWith('e:') && !getIng(name);
 }
 function estimate(name, amount, unit){
@@ -1207,7 +1206,7 @@ let xNew = { name:'', qty:null, unit:'' };
 function renderShop(sh){
   const { s, e } = shopRange();
   const C = state.shopChecked;
-  const row = (key, name, amt, sub, delId) => { const ns = isNoStock(key, name); return `<div class="swipe"><div class="under chk">✓ チェック</div>
+  const row = (key, name, amt, sub, delId) => { const ns = isNoStock(key, name); return `<div class="swipe"><div class="under chk nostk">📝 チェックだけ（在庫に入れない）</div>
     <div class="srow ${C[key]?'checked':''} ${C[key] && ns ? 'nostock' : ''}" data-act="scheck" data-swipe="shop" data-key="${esc(key)}">
       <span class="box"></span><span class="sname">${esc(name)}</span>
       <button class="samt sbtn" data-act="samt" data-key="${esc(key)}" aria-label="${esc(name)}の量を変える">${esc(amt || '量')}<small>✎</small></button>
@@ -1589,7 +1588,11 @@ document.addEventListener('click', e => { if (swallowClick) { swallowClick = fal
     if (!locked) return;
     swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
     if (row.dataset.swipe === 'pantry' && dx < -90) { const p = state.pantry.find(x => x.id === row.dataset.id); if (p) deletePantry(p); }
-    if (row.dataset.swipe === 'shop' && dx > 90) { const k = row.dataset.key; if (state.shopChecked[k]) delete state.shopChecked[k]; else state.shopChecked[k] = true; save(); render(); }
+    if (row.dataset.swipe === 'shop' && dx > 90) {
+      const k = row.dataset.key, nm = row.querySelector('.sname')?.textContent || '';
+      if (state.shopChecked[k] && isNoStock(k, nm)) { delete state.shopChecked[k]; delete (state.shopNoStock || {})[k]; save(); render(); toast('チェックを外しました'); }
+      else { state.shopChecked[k] = true; (state.shopNoStock ||= {})[k] = true; save(); render(); toast(`${nm} をチェックだけにしました（在庫に入れません）`); }
+    }
   };
   document.addEventListener('pointerup', end);
   document.addEventListener('pointercancel', end);
@@ -1682,12 +1685,16 @@ document.addEventListener('click', e => {
     case 'stockt': {
       const k = t.dataset.key, nm = t.dataset.name, now = isNoStock(k, nm);
       (state.shopNoStock ||= {})[k] = !now;
-      if (!now) (state.noStockNames ||= {})[nm] = true; else delete state.noStockNames[nm];
-      save(); render(); toast(!now ? `${nm} は在庫に入れません（次からも同じ設定）` : `${nm} は在庫に入れます`); break;
+      save(); render(); toast(!now ? `${nm} はチェックだけにしました（在庫に入れません）` : `${nm} は在庫に入れます`); break;
     }
     case 'sskip': { const snapS = snapState(); (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); showUndo('「今回は買わない」にしました', snapS); break; }
     case 'sunskip': delete state.shopSkip[t.dataset.key]; save(); render(); break;
-    case 'scheck': { const k = t.dataset.key; if (state.shopChecked[k]) delete state.shopChecked[k]; else state.shopChecked[k] = true; save(); render(); break; }
+    case 'scheck': {
+      const k = t.dataset.key;
+      if (state.shopChecked[k]) { delete state.shopChecked[k]; delete (state.shopNoStock || {})[k]; }
+      else { state.shopChecked[k] = true; if (!k.startsWith('e:') || getIng(t.querySelector('.sname')?.textContent || '')) (state.shopNoStock ||= {})[k] = false; }
+      save(); render(); break;
+    }
     case 'xdel': { const snapX = snapState(); const x = state.extras.find(x => x.id === id); state.extras = state.extras.filter(x => x.id !== id); save(); render(); showUndo(`${x ? x.name : ''} をリストから消しました`, snapX); break; }
     case 'sdays': state.shopDays = +t.dataset.days; if (state.shopDays === 0 && !state.shopFrom) { state.shopFrom = todayStr(); state.shopTo = ymd(addDays(today0(), 6)); } save(); render(); break;
     case 'sapply': openApply(); break;

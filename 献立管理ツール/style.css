@@ -335,3 +335,6 @@ details.box[open] summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 .sthead{display:flex;align-items:center;gap:8px}
 .sthead b{font-size:17px}
 .stline{margin-top:8px;font-size:14px;line-height:1.7}
+
+/* 右スワイプ＝チェックだけ（在庫に入れない） */
+.swipe .under.chk.nostk{background:#8f8a80}
