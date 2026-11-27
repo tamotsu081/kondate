@@ -122,7 +122,7 @@ function load(){
   return st;
 }
 let state;
-function save(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) { toast('保存できませんでした（容量不足の可能性）'); } }
+function save(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) { toast('保存できませんでした（容量不足の可能性）'); } if (typeof gdOnSave === 'function') gdOnSave(); }
 
 /* ---------- 食材 ---------- */
 const getIng = name => state.custom[name] || DICT.get(name) || null;
@@ -1495,6 +1495,7 @@ function openSettings(focusAi){
     <div class="lbl">ゴミ箱 <span class="hint">（削除してから30日間は戻せます）</span></div>
     ${state.trash.length ? `<div class="liblist">${state.trash.map(t => `<div class="libitem"><span>${esc(tLabel(t))}<br><small>${md(new Date(t.at))} に削除</small></span><button class="small" data-rest="${t.id}">戻す</button></div>`).join('')}</div>` : '<div class="hint">空です</div>'}
     ${hidden.length ? `<div class="lbl">非表示にしたひな形</div><div class="liblist">${hidden.map(n => `<div class="libitem"><span>${esc(n)}</span><button class="small" data-unhide="${esc(n)}">表示する</button></div>`).join('')}</div>` : ''}
+    ${driveSettingsHtml()}
     ${extraSettingsHtml()}
     <div class="aiSet">${aiSettingsHtml()}</div>
     <div class="lbl">リセット</div>
@@ -1505,6 +1506,8 @@ function openSettings(focusAi){
   const reopen = () => { M.close(); openSettings(); };
   bindAiSettings(root, () => { M.close(); openSettings(true); });
   bindExtraSettings(root);
+  bindDriveSettings(root, reopen);
+  if (gdSupported()) gdLoadLib();
   if (focusAi) setTimeout(() => { const a = $('.aiSet', root); if (a) a.scrollIntoView({ block:'start' }); }, 50);
   $('.sPeople', root).addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; state.people = +b.dataset.n; save(); reopen(); toast(`${state.people}人分にしました`); });
   $('.sTheme', root).addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; state.theme = b.dataset.t; save(); applyTheme(); reopen(); });
@@ -1609,6 +1612,7 @@ document.addEventListener('click', e => {
   switch (a) {
     case 'tab': starting = false; state.tab = t.dataset.tab; plan.moveId = null; save(); render(); scrollTo(0,0); break;
     case 'chat': openChat(); break;
+    case 'drive': gdSaveNow(true); break;
     case 'rsearch': openRecipeSearch(t.dataset.ctx); break;
     case 'staples': openStaples(); break;
     case 'hist': openHistory(t.dataset.id); break;
@@ -1720,6 +1724,10 @@ render();
 if (!imported) setTimeout(checkPastMeals, 400);
 /* アプリを開いたままQRのリンクを開いたときも受け取る */
 window.addEventListener('hashchange', () => { if (checkHashImport()) { starting = false; render(); } });
+/* Googleドライブ：部品を先に読み込み、未保存があれば保存する */
+if (gdOn() && gdSupported()) { gdLoadLib(); setTimeout(gdAutoUpload, 1500); }
+gdUpdateBtn();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && gdOn()) { clearTimeout(gdTimer); gdAutoUpload(); } else gdUpdateBtn(); });
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeLock === null && state.tab === 'shop') render(); });

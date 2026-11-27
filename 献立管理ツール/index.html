@@ -11,12 +11,13 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=2.5.0">
+<link rel="stylesheet" href="style.css?v=2.6.0">
 </head>
 <body>
 <header>
   <div class="bar">
     <h1>🍳 献立管理</h1>
+    <button class="ghost" id="driveBtn" data-act="drive" title="Googleドライブに保存" aria-label="Googleドライブに保存" hidden>☁</button>
     <button class="ghost" data-act="chat" title="料理の相談（AI）" aria-label="料理の相談">💬</button>
     <button class="ghost" data-act="backup" title="バックアップ" aria-label="バックアップ">💾</button>
     <button class="ghost" data-act="help" title="使い方" aria-label="使い方">？</button>
@@ -25,9 +26,10 @@
 </header>
 <main id="main"></main>
 <nav class="tabs" id="tabs"></nav>
-<script src="data.js?v=2.5.0"></script>
-<script src="ai.js?v=2.5.0"></script>
-<script src="extra.js?v=2.5.0"></script>
-<script src="app.js?v=2.5.0"></script>
+<script src="data.js?v=2.6.0"></script>
+<script src="ai.js?v=2.6.0"></script>
+<script src="extra.js?v=2.6.0"></script>
+<script src="drive.js?v=2.6.0"></script>
+<script src="app.js?v=2.6.0"></script>
 </body>
 </html>
