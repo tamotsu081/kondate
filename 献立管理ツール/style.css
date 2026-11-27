@@ -181,6 +181,9 @@ main{max-width:680px;margin:0 auto;padding:10px 10px calc(160px + env(safe-area-
 .swipe .under{position:absolute;inset:0;display:flex;align-items:center;padding:0 16px;font-weight:bold;color:#fff}
 .swipe .under.del{background:var(--ng);justify-content:flex-end}
 .swipe .under.chk{background:var(--ok);justify-content:flex-start}
+.swipe .under.skip{background:var(--accent);justify-content:flex-end;display:none}
+.swipe.toleft .under.skip{display:flex}
+.swipe.toleft .under.chk{display:none}
 .prow{position:relative;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 6px 6px 10px;touch-action:pan-y;transition:transform .15s}
 .prow.out{background:var(--done)}
 .prow.out .amt{background:var(--ng-soft);color:var(--ng);border-color:var(--ng-line)}

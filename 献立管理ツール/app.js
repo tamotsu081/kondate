@@ -106,7 +106,7 @@ for (const [name, type, src, tags] of PRESET_SRC) {
 const LS_KEY = 'kondate-kanri-v1';
 function defaultState(){
   return { meals:[], pantry:[], library:{}, recipeMeta:{}, hiddenPresets:{}, custom:{}, usage:{}, lastAmt:{}, prices:{}, spend:[],
-           shopChecked:{}, shopAmt:{}, shopSkip:{}, shopNoStock:{}, noStockNames:{}, packs:{}, buyAmt:{}, shopHistory:[], family:{}, startMenu:true, askedDone:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
+           shopChecked:{}, shopAmt:{}, shopSkip:{}, shopDismiss:{}, lowDismiss:{}, shopNoStock:{}, noStockNames:{}, packs:{}, buyAmt:{}, shopHistory:[], family:{}, startMenu:true, askedDone:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
            trash:[], lastBackup:'', tab:'plan', planView:'list', pantryPlace:'すべて', ver:2 };
 }
 function load(){
@@ -1183,14 +1183,21 @@ function computeShop(){
     return x;
   };
   buy.forEach(over); check.forEach(over); low.forEach(over);
-  const skipped = [...buy, ...check, ...low].filter(x => K[x.key]);
+  /* ×で削除した物：献立の材料は今回の買い物の間だけ、補充の候補は在庫が戻るまで出さない */
+  const DM = state.shopDismiss || {}, LD = state.lowDismiss || {};
+  let ldChanged = false;
+  for (const k in LD) if (!low.some(x => x.key === k)) { delete LD[k]; ldChanged = true; }
+  if (ldChanged) { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {} }
+  const notDel = x => !DM[x.key] && !LD[x.key];
+  buy.splice(0, buy.length, ...buy.filter(notDel)); check.splice(0, check.length, ...check.filter(notDel)); low.splice(0, low.length, ...low.filter(notDel));
+  const skipped = [...buy, ...check, ...low, ...extras].filter(x => K[x.key]);
   /* 補充の候補：量を設定したら上の「買うもの」へ移す */
   const buyF = buy.filter(x => !K[x.key]), checkF = check.filter(x => !K[x.key]);
   for (const x of low) if (x.edited && !K[x.key]) buyF.push({ ...x, dishes:[], promoted:true });
   /* 上のリストに同じ食材があるときは、候補から消す */
   const upper = new Set([...buyF.map(x => x.name), ...checkF.map(x => x.name), ...extras.map(x => x.name)]);
   const lowF = low.filter(x => !K[x.key] && !x.edited && !upper.has(x.name));
-  return { meals, inRange, buy: buyF, check: checkF, ok, low: lowF, extras, skipped };
+  return { meals, inRange, buy: buyF, check: checkF, ok, low: lowF, extras: extras.filter(x => !K[x.key]), skipped };
 }
 function isNoStock(key, name){
   const k = (state.shopNoStock || {})[key];
@@ -1206,11 +1213,11 @@ let xNew = { name:'', qty:null, unit:'' };
 function renderShop(sh){
   const { s, e } = shopRange();
   const C = state.shopChecked;
-  const row = (key, name, amt, sub, delId) => { const ns = isNoStock(key, name); return `<div class="swipe"><div class="under chk nostk">📝 チェックだけ（在庫に入れない）</div>
+  const row = (key, name, amt, sub, delId) => { const ns = isNoStock(key, name); return `<div class="swipe"><div class="under chk nostk">📝 チェックだけ</div><div class="under skip">今回は買わない 🚫</div>
     <div class="srow ${C[key]?'checked':''} ${C[key] && ns ? 'nostock' : ''}" data-act="scheck" data-swipe="shop" data-key="${esc(key)}">
       <span class="box"></span><span class="sname">${esc(name)}</span>
       <button class="samt sbtn" data-act="samt" data-key="${esc(key)}" aria-label="${esc(name)}の量を変える">${esc(amt || '量')}<small>✎</small></button>
-      ${delId ? `<button class="idel" data-act="xdel" data-id="${delId}" aria-label="削除">×</button>` : `<button class="idel" data-act="sskip" data-key="${esc(key)}" aria-label="今回は買わない">×</button>`}
+      ${delId ? `<button class="idel" data-act="xdel" data-id="${delId}" aria-label="削除">×</button>` : `<button class="idel" data-act="sdel" data-key="${esc(key)}" data-name="${esc(name)}" aria-label="リストから削除">×</button>`}
       ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}
       ${C[key] ? `<span class="stockline"><button class="stockt ${ns ? 'off' : 'on'}" data-act="stockt" data-key="${esc(key)}" data-name="${esc(name)}">${ns ? '🚫 在庫に入れない（チェックだけ）' : '📦 在庫に入れる'}</button><span class="hint">タップで切り替え</span></span>` : ''}</div></div>`; };
   const editedTxt = x => x.edited ? `　✎変更済み（元：${x.orig.amount == null ? (x.refill ? '補充' : '量未定') : fmtPack(x.orig.amount, x.orig.unit, x.orig.per, x.orig.perUnit)}）` : '';
@@ -1380,7 +1387,7 @@ function openApply(){
     for (const x of onlyCheck) if (!x.key.startsWith('e:')) keep[x.key] = true;
     const keepAmt = {};
     for (const k in keep) if (state.shopAmt[k]) keepAmt[k] = state.shopAmt[k];
-    state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {};
+    state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {}; state.shopDismiss = {};
     const keepNS = {}; for (const k in keep) if (state.shopNoStock[k] != null) keepNS[k] = state.shopNoStock[k];
     state.shopNoStock = keepNS;
     save(); M.close(); render(); showUndo(rows.length ? `${rows.length}品を在庫に反映しました` : '買い物を終えました', snap);
@@ -1576,7 +1583,8 @@ document.addEventListener('click', e => { if (swallowClick) { swallowClick = fal
       if (Math.abs(dx) > 12) sw.locked = true; else return;
     }
     const kind = sw.row.dataset.swipe;
-    sw.dx = kind === 'pantry' ? Math.min(0, dx) : Math.max(0, dx);
+    sw.dx = kind === 'pantry' ? Math.min(0, dx) : dx;
+    if (kind === 'shop') sw.row.parentNode.classList.toggle('toleft', dx < 0);
     sw.row.style.transition = 'none';
     sw.row.style.transform = `translateX(${sw.dx}px)`;
   });
@@ -1588,6 +1596,11 @@ document.addEventListener('click', e => { if (swallowClick) { swallowClick = fal
     if (!locked) return;
     swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
     if (row.dataset.swipe === 'pantry' && dx < -90) { const p = state.pantry.find(x => x.id === row.dataset.id); if (p) deletePantry(p); }
+    if (row.dataset.swipe === 'shop' && dx < -90) {
+      const k = row.dataset.key, nm = row.querySelector('.sname')?.textContent || '';
+      const snap = snapState(); (state.shopSkip ||= {})[k] = true; delete state.shopChecked[k];
+      save(); render(); showUndo(`${nm} を「今回は買わない」にしました`, snap);
+    }
     if (row.dataset.swipe === 'shop' && dx > 90) {
       const k = row.dataset.key, nm = row.querySelector('.sname')?.textContent || '';
       if (state.shopChecked[k] && isNoStock(k, nm)) { delete state.shopChecked[k]; delete (state.shopNoStock || {})[k]; save(); render(); toast('チェックを外しました'); }
@@ -1686,6 +1699,13 @@ document.addEventListener('click', e => {
       const k = t.dataset.key, nm = t.dataset.name, now = isNoStock(k, nm);
       (state.shopNoStock ||= {})[k] = !now;
       save(); render(); toast(!now ? `${nm} はチェックだけにしました（在庫に入れません）` : `${nm} は在庫に入れます`); break;
+    }
+    case 'sdel': {
+      const k = t.dataset.key, nm = t.dataset.name || '', snap = snapState();
+      if (k.startsWith('o:') || k.startsWith('h:')) (state.lowDismiss ||= {})[k] = todayStr();
+      else (state.shopDismiss ||= {})[k] = true;
+      delete state.shopChecked[k]; if (state.shopAmt) delete state.shopAmt[k]; if (state.shopSkip) delete state.shopSkip[k];
+      save(); render(); showUndo(`${nm} をリストから削除しました`, snap); break;
     }
     case 'sskip': { const snapS = snapState(); (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); showUndo('「今回は買わない」にしました', snapS); break; }
     case 'sunskip': delete state.shopSkip[t.dataset.key]; save(); render(); break;
