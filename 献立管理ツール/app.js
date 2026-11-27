@@ -1332,8 +1332,8 @@ function openSettings(){
   const M = openModal(`${mhead('設定')}<div class="mbody">
     <div class="lbl" style="margin-top:4px">家族の人数 <span class="hint">（ひな形の材料の量をこの人数分にします）</span></div>
     <div class="seg sPeople">${[1,2,3,4,5,6].map(n => `<button data-n="${n}" class="${state.people===n?'on':''}">${n}人</button>`).join('')}</div>
-    <div class="lbl">画面の明るさ</div>
-    <div class="seg sTheme">${[['auto','iPhoneに合わせる'],['light','ライト'],['dark','ダーク']].map(([k,l]) => `<button data-t="${k}" class="${state.theme===k?'on':''}">${l}</button>`).join('')}</div>
+    <div class="lbl">画面の明るさ <span class="hint">（自動＝iPhoneの設定に合わせる）</span></div>
+    <div class="seg sTheme">${[['auto','自動'],['light','ライト'],['dark','ダーク']].map(([k,l]) => `<button data-t="${k}" class="${state.theme===k?'on':''}">${l}</button>`).join('')}</div>
     <div class="lbl">バックアップ <span class="hint">（最後に書き出した日：${esc(lb)}）</span></div>
     <div class="hint">データはこのiPhoneの中だけに保存されています。機種変更やアプリの削除に備えて、ときどき書き出して「ファイル」アプリやLINEに保存してください。</div>
     <div class="inl"><button class="primary sExp">💾 書き出し</button><button class="sImp">📂 読み込み</button><input type="file" class="sFile" accept=".json,application/json" hidden></div>
