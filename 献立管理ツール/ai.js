@@ -77,37 +77,48 @@ async function callGemini(opts){
       const c = e && e.code;
       if (c === 429) aiSetCool(model, 6*3600*1000);            /* 上限：6時間は後回し */
       else if (c === 404 || c === 400 && /model/i.test(e.msg || '')) aiSetCool(model, 7*86400*1000); /* 使えないモデル */
+      else if (c === 400 && /(tool|url|not supported|unsupported|file|video|mime)/i.test(e.msg || '')) continue; /* その機能に対応していないモデルは次へ */
       else if (c === 503 || c === 500 || c === 'empty' || c === 'parse' || c === 'timeout') aiSetCool(model, 3*60*1000); /* 混雑・応答なしなど：3分 */
       else throw e;                                            /* キーの誤り・中止・通信切れはすぐ知らせる */
     }
   }
   throw lastErr || { code:'empty' };
 }
-async function callGeminiOnce(model, key, { parts, schema, temperature=0.4 }){
+async function callGeminiOnce(model, key, { parts, contents, schema, temperature=0.4, tools, timeoutMs=75000, system }){
   aiCtrl = new AbortController();
   let timedOut = false;
-  /* 1つのモデルが75秒答えなければ、次のモデルに切り替える */
-  const timer = setTimeout(() => { timedOut = true; aiCtrl && aiCtrl.abort(); }, 75000);
+  /* 1つのモデルが時間内に答えなければ、次のモデルに切り替える（通常75秒） */
+  const timer = setTimeout(() => { timedOut = true; aiCtrl && aiCtrl.abort(); }, timeoutMs);
   try {
+    const gen = schema ? { responseMimeType:'application/json', responseSchema: schema, temperature } : { temperature };
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method:'POST', signal: aiCtrl.signal,
       headers:{ 'Content-Type':'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
-        systemInstruction:{ parts:[{ text: AI_SYSTEM }] },
-        contents:[{ role:'user', parts }],
-        generationConfig:{ responseMimeType:'application/json', responseSchema: schema, temperature }
+        systemInstruction:{ parts:[{ text: system || AI_SYSTEM }] },
+        contents: contents || [{ role:'user', parts }],
+        generationConfig: gen,
+        ...(tools ? { tools } : {})
       })
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw { code: res.status, msg: d.error?.message || '' };
-    const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    const text = (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
     if (!text) throw { code:'empty', msg: d.promptFeedback?.blockReason || d.candidates?.[0]?.finishReason || '' };
+    if (!schema) return text;
     try { return JSON.parse(text); } catch(e) { throw { code:'parse' }; }
   } catch(e) {
     if (e && e.name === 'AbortError') throw { code: timedOut ? 'timeout' : 'abort' };
     if (e instanceof TypeError) throw { code:'network' };
     throw e;
   } finally { clearTimeout(timer); aiCtrl = null; }
+}
+/* 文章の中から JSON を取り出す（ツール使用時など形式指定できないとき用） */
+function parseJsonLoose(text){
+  const t = String(text || '').replace(/```(?:json)?/gi, '').trim();
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) throw { code:'parse' };
+  try { return JSON.parse(t.slice(a, b + 1)); } catch(e) { throw { code:'parse' }; }
 }
 function aiErrorText(e){
   const c = e && e.code;
@@ -197,7 +208,7 @@ function bindAiImport(root, getText, onItems){
    ========================================================= */
 async function aiRecipeFromName(name){
   const r = await aiRun(`「${name}」の材料を考えています`, () => callGemini({
-    parts:[{ text: `「${name}」の${state.people}人分の材料と、簡単な作り方の手順（5つ程度）を作ってください。家庭で手に入る材料にしてください。\n${aiRules()}` }],
+    parts:[{ text: `「${name}」の${state.people}人分の材料と、簡単な作り方の手順（5つ程度）を作ってください。家庭で手に入る材料にしてください。\n${familyLine()}\n${aiRules()}` }],
     schema: S_RECIPE, temperature: 0.4
   }));
   if (!r) return null;
@@ -224,6 +235,7 @@ function openAiSuggest(){
       parts:[{ text:
 `今ある在庫を活かした家庭料理を${n}品提案してください。期限が近い食材をできるだけ使い、足りない材料はなるべく少なくします。最近作った料理とは重ならないようにします。
 人数：${state.people}人分
+${familyLine()}
 ${req ? 'リクエスト：' + req + '\n' : ''}
 【在庫】
 ${pantryText()}
@@ -276,17 +288,24 @@ function openAiWeek(){
       <div class="lbl">作る食事</div><div class="seg awSlots">${['朝','昼','夜'].map(s => `<button data-s="${s}" class="${opt.slots.includes(s)?'on':''}">${s}</button>`).join('')}</div>
       <label class="swrow" style="margin-top:12px"><input type="checkbox" class="awSide" checked>夜は主菜に副菜か汁物を1品付ける</label>
       <label class="swrow" style="margin-top:8px"><input type="checkbox" class="awPantry" checked>在庫（特に期限が近い物）を優先して使う</label>
+      <div class="lbl">作り置きの日（任意）</div>
+      <div class="seg awBatch">${['なし', ...['日','月','火','水','木','金','土']].map(w => `<button data-w="${w}" class="${w==='なし'?'on':''}">${w}</button>`).join('')}</div>
+      ${(state.family || {}).budget ? `<label class="swrow" style="margin-top:10px"><input type="checkbox" class="awBudget" checked>1週間の予算（${(state.family.budget).toLocaleString()}円）を考えて作る</label>` : '<div class="hint" style="margin-top:8px">⚙ 設定で1週間の予算を入れると、予算を考えた献立にできます。</div>'}
       <label class="lbl">リクエスト（任意）</label>
-      <input class="awReq" placeholder="例：和食多め、魚を2回、平日は時短、予算を抑えたい">
+      <input class="awReq" placeholder="例：和食多め、魚を2回、平日は時短">
       <div class="hint" style="margin-top:8px">すでに献立が入っている日・食事はそのままにして、空いている所だけ作ります。</div>
     </div><div class="mfoot"><span class="sp"></span><button data-close>閉じる</button><button class="primary awGo">作ってもらう</button></div>`);
   const root = M.el;
   $('.awDays', root).addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; opt.days = +b.dataset.n; $$('.awDays button', root).forEach(x => x.classList.toggle('on', x === b)); });
+  let batchDay = 'なし';
+  $('.awBatch', root).addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; batchDay = b.dataset.w; $$('.awBatch button', root).forEach(x => x.classList.toggle('on', x === b)); });
   $('.awSlots', root).addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; const s = b.dataset.s; opt.slots = opt.slots.includes(s) ? opt.slots.filter(x => x !== s) : [...opt.slots, s]; b.classList.toggle('on', opt.slots.includes(s)); });
   $('.awGo', root).addEventListener('click', async () => {
     if (!opt.slots.length) { toast('作る食事を選んでください'); return; }
     opt.start = $('.awStart', root).value || opt.start; opt.side = $('.awSide', root).checked; opt.usePantry = $('.awPantry', root).checked;
     const req = $('.awReq', root).value.trim();
+    const useBudget = !!($('.awBudget', root) && $('.awBudget', root).checked);
+    const priceList = Object.entries(state.prices || {}).filter(([n, p]) => p && p.price).slice(0, 60).map(([n, p]) => `${n} ${fmtAmount(p.qty, p.unit)}=${p.price}円`).join('、');
     const filled = new Set(state.meals.map(m => m.date + '|' + m.slot));
     const targets = [];
     for (let i = 0; i < opt.days; i++) { const d = addDays(parseYmd(opt.start), i), ds = ymd(d); for (const s of ['朝','昼','夜']) if (opt.slots.includes(s) && !filled.has(ds + '|' + s)) targets.push({ ds, s, label: `${ds}（${WD[d.getDay()]}）${s}` }); }
@@ -298,6 +317,9 @@ function openAiWeek(){
 人数：${state.people}人分
 ${opt.side ? '夜は「主菜（または主食）1品＋副菜か汁物1品」の2品にします。朝・昼は1〜2品の簡単なものにします。' : '各食事は1品にします。'}
 ${opt.usePantry ? '在庫、特に期限が近い食材を優先して使い、買い足す物を少なくしてください。' : ''}
+${familyLine()}
+${batchDay !== 'なし' ? `${batchDay}曜日は作り置きの日です。その日は日持ちする料理を多めの量で作り、次の2〜3日の献立でその作り置きを使ってください（材料を二重に買わないように）。` : ''}
+${useBudget ? `1週間の食費の予算は${state.family.budget}円です。この期間の分として予算内に収まるよう、手頃な食材を中心にしてください。${priceList ? '参考の値段：' + priceList : ''}` : ''}
 ${req ? 'リクエスト：' + req : ''}
 
 【作る日付と食事】（slot には「朝」「昼」「夜」を、date には YYYY-MM-DD を入れる）

@@ -61,7 +61,7 @@ function toInner(it){
   if (per && perUnit && PACK_UNITS.includes(it.unit)) return { ...rest, qty: it.qty == null ? null : r3(it.qty * per), unit: perUnit, pack: { unit: it.unit, n: per } };
   return rest;
 }
-const packOf = name => (state.packs || {})[name] || null;
+const packOf = name => { const p = state.packs || {}; if (name in p) return p[name] || null; return DEFAULT_PACKS[name] || null; };
 function rememberPack(name, unit, per, pu){ if (name && per && pu && PACK_UNITS.includes(unit)) (state.packs ||= {})[name] = { unit, n: per, inner: pu }; }
 function parseQty(s){
   s = String(s ?? '').normalize('NFKC').replace(/\s+/g,' ').trim();
@@ -106,7 +106,7 @@ for (const [name, type, src, tags] of PRESET_SRC) {
 const LS_KEY = 'kondate-kanri-v1';
 function defaultState(){
   return { meals:[], pantry:[], library:{}, recipeMeta:{}, hiddenPresets:{}, custom:{}, usage:{}, lastAmt:{}, prices:{}, spend:[],
-           shopChecked:{}, shopAmt:{}, shopSkip:{}, shopNoStock:{}, noStockNames:{}, packs:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
+           shopChecked:{}, shopAmt:{}, shopSkip:{}, shopNoStock:{}, noStockNames:{}, packs:{}, buyAmt:{}, shopHistory:[], family:{}, startMenu:true, askedDone:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
            trash:[], lastBackup:'', tab:'plan', planView:'list', pantryPlace:'すべて', ver:2 };
 }
 function load(){
@@ -435,7 +435,7 @@ function openPicker(item, onDone){
       ${cur.per ? `<div class="pk-units" style="margin-top:5px">${INNER_UNITS.map(u => `<button data-pu="${u}" class="${cur.perUnit===u?'on':''}">${u}</button>`).join('')}</div><div class="hint" style="margin-top:4px">1${esc(cur.unit)}に${cur.per}${esc(cur.perUnit)}入り。在庫は中身の数（${esc(cur.perUnit)}）で記録します。</div>` : ''}` : ''}
       ${k === 'free' ? '<div class="pk-lbl">「少々」「適量」は単位をタップすると決定します</div>' : `
       <div class="pk-lbl">量（タップで決定）</div>
-      <div class="pk-qty">${QTY_CHIPS[k].map(q => `<button data-q="${q}" class="${cur.qty!=null && Math.abs(cur.qty-q)<1e-6?'on':''}">${esc(fmtPack(q, cur.unit, cur.per, cur.perUnit))}</button>`).join('')}</div>
+      <div class="pk-qty">${(PACK_UNITS.includes(cur.unit) && k === 'count' ? [1,2,3,4,5,6,8,10,1/2] : QTY_CHIPS[k]).map(q => `<button data-q="${q}" class="${cur.qty!=null && Math.abs(cur.qty-q)<1e-6?'on':''}">${esc(fmtPack(q, cur.unit, cur.per, cur.perUnit))}</button>`).join('')}</div>
       <div class="pk-custom"><input class="pkIn" inputmode="decimal" placeholder="その他の量（例: 1.5 / 1と1/2 / 120）"><button class="pkOk">OK</button></div>`}
       <div class="pk-foot"><button class="pkLater">量は後で</button><button class="primary pkDone">決定</button></div>`;
     const inp = pk.querySelector('.pkIn');
@@ -596,6 +596,8 @@ function applyTheme(){
 }
 function render(){
   acHide();
+  if (starting) { $('#tabs').hidden = true; acHide(); renderStart(); return; }
+  $('#tabs').hidden = false;
   const sh = computeShop();
   const n = sh.buy.filter(b => !state.shopChecked[b.key]).length + sh.extras.filter(x => !state.shopChecked[x.key]).length;
   $('#tabs').innerHTML = TABS.map(([k,i,l]) => `<button data-act="tab" data-tab="${k}" class="${state.tab===k?'on':''}"><span class="ti">${i}</span>${l}${k==='shop' && n ? `<span class="cnt">${n}</span>` : ''}</button>`).join('');
@@ -783,9 +785,9 @@ function openEditor(meal, opt={}){
         <div class="quick edQuick"></div>
         <div class="suggest edCombo"></div>
         <div class="lbl">材料 <span class="hint">名前を打つか空欄をタップ → 量をタップ</span></div>
-        <button class="small edImgRec" style="margin-bottom:8px">📷 レシピの画像から読み込む（クックパッド・YouTubeなど）</button>
+        <div class="inl" style="margin:0 0 8px"><button class="small edImgRec">📷 画像から読み込む</button><button class="small edSearch">🔍 探す・URLから</button></div>
         <div class="edRows"></div>
-        <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button></div>
+        <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button><button class="small edSub">🤖 材料の代わりを聞く</button><button class="small edCook">👩‍🍳 調理モード</button></div>
         <div class="box2 edImp" hidden>
           <div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div>
           <textarea class="edImpTxt" rows="5" placeholder="玉ねぎ　1/2個&#10;豚バラ肉　200g&#10;醤油　大さじ2&#10;塩　少々"></textarea>
@@ -911,7 +913,7 @@ function openEditor(meal, opt={}){
   $('.edSave', root).addEventListener('click', () => doSave(false));
   if (!isNew) {
     $('.edDel', root).addEventListener('click', () => confirmBox(`「${ed.name || '献立'}」を削除しますか？\n（ゴミ箱から30日以内なら戻せます）`, ['削除'], () => {
-      toTrash('meal', meal); state.meals = state.meals.filter(m => m.id !== ed.id); save(); M.close(); render(); toast('削除しました');
+      const snap = snapState(); toTrash('meal', meal); state.meals = state.meals.filter(m => m.id !== ed.id); save(); M.close(); render(); showUndo('献立を削除しました', snap);
     }, true));
     $('.edCopy', root).addEventListener('click', () => datePrompt('別の日にコピー', ymd(addDays(parseYmd(ed.date), 1)), ed.slot, 'コピー', (d, s) => {
       collect(); const c = clone(ed); c.id = uid(); c.date = d; c.slot = s; c.done = false; c.consumed = [];
@@ -935,6 +937,17 @@ function openEditor(meal, opt={}){
     if (!nameIn.value.trim() && r.name) { nameIn.value = r.name; }
     applyAi({ ...r, name: nameIn.value.trim() || r.name });
   }));
+  $('.edSearch', root).addEventListener('click', () => openRecipeSearch('editor', r => {
+    if (!nameIn.value.trim() && r.name) nameIn.value = r.name;
+    applyAi({ ...r, name: nameIn.value.trim() || r.name });
+  }));
+  $('.edSub', root).addEventListener('click', () => {
+    const items = cleanItems(ed.items); const nm = nameIn.value.trim() || '料理';
+    if (!items.length) { toast('先に材料を入れてください'); return; }
+    const miss = items.filter(it => !covered(it.name)).map(it => it.name);
+    openChat(`「${nm}」を作りたいです。材料は ${items.map(it => it.name + (it.qty != null ? ' ' + amtLabel(it.qty, it.unit) : '')).join('、')} です。${miss.length ? `このうち家にないのは ${miss.join('、')} です。` : ''}足りない材料や、手に入りにくい材料の代わりに使える物を、在庫も見ながら教えてください。`);
+  });
+  $('.edCook', root).addEventListener('click', () => openCookMode({ name: nameIn.value.trim(), items: cleanItems(ed.items), memo: memoIn.value }));
   if (opt.ai) applyAi(opt.ai);
   else if (opt.recipe) applyRecipe(opt.recipe);
   else if (isNew) setTimeout(() => nameIn.focus(), 60);
@@ -962,7 +975,7 @@ function renderPantry(){
     const tags = [];
     if (p.exp) { const d = daysBetween(t, p.exp); tags.push(`<span class="tag ${d < 0 ? 'ng' : d <= 2 ? 'ng' : d <= 4 ? 'warn' : ''}">${esc(expLabel(p.exp))}</span>`); }
     if (place === 'すべて') tags.push(`<span class="tag">${esc(p.place)}</span>`);
-    if (p.pack) tags.push(`<span class="tag">1${esc(p.pack.unit)}=${esc(fmtAmount(p.pack.n, p.unit))}</span>`);
+    { const pt = packStockText(p); if (pt) tags.push(`<span class="tag">${esc(pt)}</span>`); }
     if (p.staple) tags.push('<span class="tag acc">常備品</span>');
     if (planned.has(p.name)) tags.push('<span class="tag ok">献立で使う</span>');
     let ctl;
@@ -978,12 +991,13 @@ function renderPantry(){
   $('#main').innerHTML = `
     <div class="card imgcard">
       <button class="primary" data-act="airecipeimg" data-ctx="pantry" style="width:100%">📷 レシピの画像から材料を読み込む</button>
+      <button data-act="rsearch" data-ctx="pantry" style="width:100%;margin-top:6px">🔍 レシピを探す・URLから読み込む</button>
       <div class="hint" style="margin-top:6px">クックパッドやYouTube（動画の画面・概要欄）、レシピサイトのスクショから材料を読み取り、在庫・買い出し・献立・レシピ帳に反映できます（Gemini）。</div>
     </div>
     <div class="card" style="margin-top:10px">
       <div class="addbar"><input id="pName" placeholder="家にある食材を追加"><button class="amt empty" id="pAmt">量</button><button class="primary" id="pAdd">追加</button></div>
       ${freq.length ? `<div class="freq"><span class="hint" style="align-self:center">よく買う物：</span>${freq.map(n => `<button data-act="pfreq" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
-      <div class="inl"><button class="small" id="pBulkBtn">📋 まとめて登録</button><button class="small" data-act="aireceipt">📷 レシートから登録</button></div>
+      <div class="inl"><button class="small" id="pBulkBtn">📋 まとめて登録</button><button class="small" data-act="staples">⭐ 常備品の管理</button><button class="small" data-act="aireceipt">📷 レシートから登録</button></div>
       <div class="box2" id="pBulk" hidden>
         <div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div>
         <textarea id="pBulkTxt" rows="4" placeholder="卵 10個、牛乳 1本、キャベツ 1個"></textarea>
@@ -1043,7 +1057,7 @@ function stepPantry(p, dir){
   if (dir < 0) p.qty = p.qty > st ? r3(p.qty - st) : 0;
   else { if (p.qty === 0) p.exp = autoExp(p.name); p.qty = r3(p.qty + st); }
 }
-function deletePantry(p){ toTrash('pantry', p); state.pantry = state.pantry.filter(x => x !== p); save(); render(); toast(`${p.name} を削除しました（ゴミ箱から戻せます）`); }
+function deletePantry(p){ const snap = snapState(); toTrash('pantry', p); state.pantry = state.pantry.filter(x => x !== p); save(); render(); showUndo(`${p.name} を削除しました`, snap); return; toast(`${p.name} を削除しました（ゴミ箱から戻せます）`); }
 function openPantryDetail(p){
   const draw = () => {
     const pr = state.prices[p.name];
@@ -1053,6 +1067,7 @@ function openPantryDetail(p){
       <label>保管場所</label><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div>
       <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>切れたら自動で買い出しリストへ</label>
       ${p.mode === 'qty' ? `<label>最低数</label><div class="swrow"><input type="number" inputmode="decimal" min="0" step="any" data-f="min" value="${p.min ?? ''}" placeholder="例：6" style="width:7em"><span>${esc(p.unit)}を下回ったら買う</span></div>` : ''}
+      <label>いつも買う量</label><div class="swrow"><button class="amt small" data-f="usual">${esc(usualLabel(p.name))}</button><span class="hint">買い出しリストにこの量で出ます</span></div>
       <label>値段メモ</label><div class="swrow"><input type="number" inputmode="numeric" min="0" data-f="price" value="${pr && pr.price ? pr.price : ''}" placeholder="円" style="width:7em"><span>円 /</span><button class="amt small" data-f="priceamt">${esc(pr ? fmtAmount(pr.qty, pr.unit) : fmtAmount(1, p.unit))}</button></div>
       <label>分類</label><div class="catpick" data-f="cat">${CATS.map(c => `<button data-v="${esc(c)}" class="${catOf(p.name)===c?'on':''}">${esc(c)}</button>`).join('')}</div>
     </div>
@@ -1082,6 +1097,7 @@ function openPantryDetail(p){
       const tmp = { name: p.name + '（この値段の量）', qty:cur.qty, unit:cur.unit };
       openPicker(tmp, () => { const o = priceObj(); o.qty = tmp.qty ?? 1; o.unit = tmp.unit; redraw(); });
     }
+    else if (f === 'usual') { pickUsual(p.name, redraw); }
     else if (f === 'del') { M.close(); deletePantry(p); }
   });
   M.el.addEventListener('change', e => {
@@ -1144,6 +1160,8 @@ function computeShop(){
   const buyNames = new Set(buy.map(b => b.name));
   const low = state.pantry.filter(p => !buyNames.has(p.name) && (p.staple ? isLow(p) : (p.mode === 'level' ? p.level !== '多い' && p.level !== '半分' : !isAvail(p))))
     .map(p => ({ key:'o:' + p.id, name:p.name, unit:p.unit, p }));
+  /* 買い物の履歴から「そろそろ買う時期」の物 */
+  low.push(...freqSuggestions(new Set([...buyNames, ...low.map(x => x.name), ...check.map(x => x.name), ...state.extras.map(x => x.name)])));
   const extras = state.extras.map(x => ({ ...x, key:'e:' + x.id }));
   /* 手で変えた量・「今回は買わない」を反映 */
   const A = state.shopAmt || {}, K = state.shopSkip || {};
@@ -1153,6 +1171,15 @@ function computeShop(){
     /* 入り数を覚えている食材は、足りない分を「1パック(10個)」のように買う単位で出す */
     const pkI = packOf(x.name);
     if (pkI && x.amount != null && x.unit === pkI.inner && !x.refill && x.dishes) { x.innerNeed = x.amount; x.amount = Math.max(1, Math.ceil(x.amount / pkI.n - 1e-9)); x.unit = pkI.unit; x.per = pkI.n; x.perUnit = pkI.inner; }
+    /* いつも買う量：必要な量より少なくならないときは、その量で出す */
+    const ua = (state.buyAmt || {})[x.name];
+    if (ua) {
+      const need = x.innerNeed ?? x.amount, needUnit = x.innerNeed != null ? x.perUnit : x.unit, u = toInner(ua);
+      if (need == null || x.refill || !x.dishes || (u.unit === needUnit && u.qty != null && u.qty >= need - 1e-9)) {
+        if (need != null && x.dishes && !x.refill && x.innerNeed == null) x.innerNeed = need, x.perUnit = x.perUnit || needUnit;
+        x.amount = ua.qty; x.unit = ua.unit; x.per = ua.per; x.perUnit = ua.perUnit || x.perUnit; x.usual = true; x.refill = false;
+      }
+    }
     return x;
   };
   buy.forEach(over); check.forEach(over); low.forEach(over);
@@ -1193,14 +1220,16 @@ function renderShop(sh){
   let total = 0, priced = 0;
   const groups = {};
   for (const b of sh.buy) (groups[catOf(b.name)] ||= []).push(b);
-  const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}</div>` + sortChecked(groups[c]).map(b => {
+  const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}<button class="small catchk" data-act="scat" data-cat="${esc(c)}">${groups[c].every(b => C[b.key]) ? 'まとめて外す' : 'まとめてチェック'}</button></div>` + sortChecked(groups[c]).map(b => {
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
-    if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + `　在庫 ${fmtPantry(b.p)}` + (est != null ? `　約${yen(est)}` : ''));
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (est != null ? `　約${yen(est)}` : ''));
+    if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + (b.p ? `　在庫 ${fmtPantry(b.p)}` : '') + (b.freq ? `　いつも約${b.freq.avg}日ごと` : '') + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.usual && !b.edited ? '　（いつも買う量）' : '') + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
   const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit, c.per, c.perUnit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
-  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, o.edited ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量', `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : ''))).join('');
+  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, (o.edited || o.usual) ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量',
+    o.p ? `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : '') + (o.usual ? '・いつも買う量' : '')
+        : `そろそろ買う時期（いつも約${o.freq.avg}日ごと・前回から${o.freq.since}日）`)).join('');
   const extraHtml = sortChecked(sh.extras).map(x => { const est = estimate(x.name, x.qty, x.unit); if (est != null) { total += est; priced++; } return row(x.key, x.name, x.unit ? amtLabel(x.qty, x.unit, x.per, x.perUnit) : '', est != null ? `約${yen(est)}` : '', x.id); }).join('');
   const okHtml = sh.ok.map(o => `<div class="okrow"><span>${esc(o.name)}　<small style="color:var(--sub)">必要 ${esc(o.hasNum ? fmtAmount(o.qty,o.unit) : o.unit)}</small></span><span>在庫 ${esc(fmtPantry(o.have))}</span></div>`).join('');
   const all = [...sh.buy, ...sh.check, ...sh.low, ...sh.extras];
@@ -1222,8 +1251,9 @@ function renderShop(sh){
       <div class="seg">${[[1,'今日'],[3,'3日'],[7,'1週間'],[14,'2週間'],[0,'期間指定']].map(([d,l]) => `<button data-act="sdays" data-days="${d}" class="${state.shopDays===d?'on':''}">${l}</button>`).join('')}</div>
       ${state.shopDays === 0 ? `<div class="row2" style="width:100%"><input type="date" id="sFrom" value="${esc(state.shopFrom || todayStr())}"><input type="date" id="sTo" value="${esc(state.shopTo || ymd(addDays(today0(), 6)))}"></div>` : ''}
       <div class="shop-sum">${mdw(s)}${ymd(s) !== ymd(e) ? ' 〜 ' + mdw(e) : ''} の献立 <b>${sh.meals.length}品</b>${excluded ? `（${excluded}品は除外中）` : ''} ／ 残り <b style="color:var(--ng)">${remain}品</b>${priced ? ` ／ 合計の目安 <b class="money">${yen(total)}</b>` : ''}</div>
-      <div class="inl" style="width:100%;margin-top:0"><button class="small" data-act="sshare">📤 送る</button><button class="small" data-act="scopy">コピー</button><button class="small" data-act="aireceipt">📷 レシート読み取り</button></div>
+      <div class="inl" style="width:100%;margin-top:0"><button class="small" data-act="sshare">📤 送る</button><button class="small" data-act="scopy">コピー</button><button class="small" data-act="aireceipt">📷 レシート読み取り</button><button class="small" data-act="sqr">📱 QRで渡す</button></div>
     </div>
+    ${lastUnstockedNotice()}
     <div class="sect">
       <h3>買うもの <span class="desc">在庫に無い・足りない材料（売り場順）</span></h3>
       ${sh.buy.length ? buyHtml : (sh.meals.length ? '<div class="allgood">🎉 献立の材料はすべて在庫でそろっています</div>' : '<div class="empty-msg">この期間の献立がまだありません。<br>「📅 献立」タブで料理を入れると、足りない材料がここに出ます。</div>')}
@@ -1231,6 +1261,7 @@ function renderShop(sh){
     <div class="sect">
       <h3>献立以外で買うもの</h3>
       ${extraHtml}
+      ${(() => { const inList = new Set([...sh.buy, ...sh.extras, ...sh.check].map(x => x.name)); const fq = Object.keys(state.usage).sort((a,b) => state.usage[b] - state.usage[a]).filter(n => !inList.has(n)).slice(0, 10); return fq.length ? `<div class="freq"><span class="hint" style="align-self:center">よく買う物：</span>${fq.map(n => `<button data-act="xfreq" data-n="${esc(n)}">＋${esc(n)}</button>`).join('')}</div>` : ''; })()}
       <div class="addbar" style="margin-top:6px"><input id="xName" placeholder="例：牛乳、ティッシュ…"><button class="amt empty" id="xAmt">量</button><button id="xAdd">追加</button></div>
     </div>
     ${sh.check.length ? `<div class="sect warnsect"><h3>⚠ 在庫はあるけど量を確認 <span class="desc">単位が違うので自動で比べられなかった物</span></h3>${checkHtml}</div>` : ''}
@@ -1239,6 +1270,7 @@ function renderShop(sh){
       ${sh.inRange.sort((a,b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)).map(m => `<label class="mrow"><input type="checkbox" data-excl="${m.id}" ${state.shopExclude[m.id] ? '' : 'checked'}><span>${mdw(parseYmd(m.date))} ${esc(m.slot)}　<b>${esc(m.name || '(名前なし)')}</b></span></label>`).join('')}
       <div class="hint" style="padding:6px 0">チェックを外した献立の材料は、買い出しリストに入りません。</div></details>` : ''}
     ${sh.skipped.length ? `<details class="box"><summary>🚫 今回は買わない物（${sh.skipped.length}品）</summary>${sh.skipped.map(x => `<div class="okrow"><span>${esc(x.name)}</span><button class="small" data-act="sunskip" data-key="${esc(x.key)}">リストに戻す</button></div>`).join('')}</details>` : ''}
+    ${historyHtml()}
     ${sh.ok.length ? `<details class="box"><summary style="color:var(--ok)">✅ 在庫で足りている材料（${sh.ok.length}品）</summary>${okHtml}</details>` : ''}
     <details class="box" id="spendBox" ${state._spendOpen ? 'open' : ''}><summary>💴 食費の記録（今月 <span class="money">${yen(sumOf(ym))}</span>）</summary>
       <div class="row2"><input type="number" inputmode="numeric" id="spAmt" placeholder="支払った金額（円）"><input type="date" id="spDate" value="${todayStr()}"></div>
@@ -1318,7 +1350,7 @@ function openApply(){
   const onlyCheck = [...sh.buy, ...sh.check, ...sh.low, ...sh.extras].filter(x => C[x.key] && NS(x));
   for (const b of sh.buy) if (C[b.key] && !NS(b)) rows.push({ kind:'buy', name:b.name, qty:b.amount, unit:b.unit, per:b.per, perUnit:b.perUnit, ref:b, simple: !!b.refill || pantryOf(b.name).some(p => p.mode !== 'qty') });
   for (const c of sh.check) if (C[c.key] && !NS(c)) rows.push({ kind:'check', name:c.name, qty: c.edited ? c.amount : 1, unit: c.edited ? c.unit : (c.haves.find(p => p.qty != null) || c.haves[0]).unit, per:c.per, perUnit:c.perUnit, ref:c });
-  for (const o of sh.low) if (C[o.key] && !NS(o)) rows.push({ kind:'low', name:o.name, qty: o.edited ? o.amount : (o.p.mode === 'qty' ? (o.p.min ?? 1) : null), unit: o.edited ? o.unit : o.p.unit, per:o.per, perUnit:o.perUnit, ref:o, simple: o.p.mode !== 'qty' });
+  for (const o of sh.low) if (C[o.key] && !NS(o)) rows.push({ kind:'low', name:o.name, qty: (o.edited || o.usual) ? o.amount : (o.p && o.p.mode === 'qty' ? (o.p.min ?? 1) : (o.p ? null : 1)), unit: (o.edited || o.usual) ? o.unit : (o.p ? o.p.unit : o.unit), per:o.per, perUnit:o.perUnit, ref:o, simple: !!o.p && o.p.mode !== 'qty' });
   for (const x of sh.extras) if (C[x.key] && !NS(x)) rows.push({ kind:'extra', name:x.name, qty:x.qty, unit:x.unit || defUnit(x.name), per:x.per, perUnit:x.perUnit, ref:x, simple: !getIng(x.name) });
   const unchecked = [...sh.buy, ...sh.extras].filter(x => !C[x.key]);
   const draw = () => rows.map((r, i) => `<div class="mrow"><span class="sp"><b>${esc(r.name)}</b>${r.simple ? '<br><span class="hint">' + (r.kind === 'extra' && !getIng(r.name) ? '在庫には入れずリストから消します' : '在庫を「あり／多い」にします') + '</span>' : ''}</span>${r.simple ? '' : `<button class="amt" data-i="${i}">${esc(amtLabel(r.qty, r.unit, r.per, r.perUnit))}</button>`}</div>`).join('');
@@ -1331,11 +1363,14 @@ function openApply(){
   M.el.addEventListener('click', e => {
     const b = e.target.closest('.aplist [data-i]'); if (b) { const r = rows[+b.dataset.i]; openPicker(r, () => { $('.aplist', M.el).innerHTML = draw(); }); return; }
     if (!e.target.closest('.apOk')) return;
+    const snap = snapState();
+    recordHistory(rows, onlyCheck);
     for (const r0 of rows) {
       const r = { ...r0, ...toInner(r0) };
       const addP = () => { const pp = addToPantry(r.name, r.qty, r.unit); if (pp && r.pack) pp.pack = r.pack; return pp; };
       if (r.kind === 'buy') addP();
       else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); else if (!p) addP(); }
+      else if (r.kind === 'low' && !r.ref.p) addP();
       else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); if (r.pack) p.pack = r.pack; } else addP(); }
       else if (r.kind === 'extra') { if (getIng(r.name)) addP(); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
       bumpUsage(r.name);
@@ -1349,7 +1384,7 @@ function openApply(){
     state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {};
     const keepNS = {}; for (const k in keep) if (state.shopNoStock[k] != null) keepNS[k] = state.shopNoStock[k];
     state.shopNoStock = keepNS;
-    save(); M.close(); render(); toast(rows.length ? `${rows.length}品を在庫に反映しました` : '買い物を終えました');
+    save(); M.close(); render(); showUndo(rows.length ? `${rows.length}品を在庫に反映しました` : '買い物を終えました', snap);
   });
 }
 
@@ -1366,7 +1401,7 @@ function renderRecipes(){
     .filter(x => !lq || loose(x.r.name).includes(lq) || x.hitIng.length);
   $('#main').innerHTML = `
     <div class="toolbar"><input id="rQ" placeholder="🔍 料理名・材料で検索（例：キャベツ）" value="${esc(rv.q)}" style="flex:1"><button class="primary" data-act="rnew">＋ 新規</button></div>
-    <button data-act="airecipeimg" data-ctx="recipe" style="width:100%;margin-bottom:10px">📷 レシピの画像から読み込む（クックパッド・YouTubeなど）</button>
+    <div class="inl" style="margin:0 0 10px"><button data-act="airecipeimg" data-ctx="recipe" style="flex:1">📷 画像から読み込む</button><button data-act="rsearch" data-ctx="recipe" style="flex:1">🔍 探す・URLから</button></div>
     <div class="tabs2">${['すべて','★', ...RECIPE_TYPES].map(t => `<button data-act="rtype" data-t="${t}" class="${rv.type===t?'on':''}">${t === '★' ? '★お気に入り' : t}</button>`).join('')}</div>
     <div class="tabs2">${tags.map(t => `<button data-act="rtag" data-t="${esc(t)}" class="${rv.tag===t?'on':''}">#${esc(t)}</button>`).join('')}</div>
     ${list.map(({ r, hitIng }) => {
@@ -1375,7 +1410,7 @@ function renderRecipes(){
         <span class="rname">${esc(r.name)}</span><span class="tag">${esc(r.type)}</span></div>
         <div class="pmeta" style="margin-top:4px">${r.isPreset ? '<span class="tag">ひな形</span>' : r.edited ? '<span class="tag acc">ひな形を編集</span>' : ''}${r.count ? `<span class="tag">${r.count}回</span>` : ''}${r.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}<span class="tag ${miss.length ? '' : 'ok'}">${miss.length ? `在庫であと${miss.length}品` : '在庫でそろう'}</span></div>
         <div class="ritems">${r.items.map(it => hitIng.includes(it.name) ? `<mark>${esc(it.name)}</mark>` : esc(it.name)).join('・')}</div>
-        <div class="racts"><button class="primary" data-act="ruse" data-n="${esc(r.name)}">献立に入れる</button><button data-act="redit" data-n="${esc(r.name)}">編集</button>
+        <div class="racts"><button class="primary" data-act="ruse" data-n="${esc(r.name)}">献立に入れる</button><button data-act="rcook" data-n="${esc(r.name)}">👩‍🍳 調理</button><button data-act="redit" data-n="${esc(r.name)}">編集</button>
           ${r.isPreset ? `<button data-act="rhide" data-n="${esc(r.name)}">非表示</button>` : r.edited ? `<button data-act="rreset" data-n="${esc(r.name)}">ひな形に戻す</button>` : `<button class="danger" data-act="rdel" data-n="${esc(r.name)}">削除</button>`}</div></div>`;
     }).join('') || '<div class="empty-msg">見つかりませんでした</div>'}`;
   const q = $('#rQ');
@@ -1460,6 +1495,7 @@ function openSettings(focusAi){
     <div class="lbl">ゴミ箱 <span class="hint">（削除してから30日間は戻せます）</span></div>
     ${state.trash.length ? `<div class="liblist">${state.trash.map(t => `<div class="libitem"><span>${esc(tLabel(t))}<br><small>${md(new Date(t.at))} に削除</small></span><button class="small" data-rest="${t.id}">戻す</button></div>`).join('')}</div>` : '<div class="hint">空です</div>'}
     ${hidden.length ? `<div class="lbl">非表示にしたひな形</div><div class="liblist">${hidden.map(n => `<div class="libitem"><span>${esc(n)}</span><button class="small" data-unhide="${esc(n)}">表示する</button></div>`).join('')}</div>` : ''}
+    ${extraSettingsHtml()}
     <div class="aiSet">${aiSettingsHtml()}</div>
     <div class="lbl">リセット</div>
     <button class="danger sReset">すべてのデータを削除</button>
@@ -1468,6 +1504,7 @@ function openSettings(focusAi){
   const root = M.el;
   const reopen = () => { M.close(); openSettings(); };
   bindAiSettings(root, () => { M.close(); openSettings(true); });
+  bindExtraSettings(root);
   if (focusAi) setTimeout(() => { const a = $('.aiSet', root); if (a) a.scrollIntoView({ block:'start' }); }, 50);
   $('.sPeople', root).addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; state.people = +b.dataset.n; save(); reopen(); toast(`${state.people}人分にしました`); });
   $('.sTheme', root).addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; state.theme = b.dataset.t; save(); applyTheme(); reopen(); });
@@ -1570,7 +1607,25 @@ document.addEventListener('click', e => {
   const a = t.dataset.act, id = t.dataset.id;
   const p = id ? state.pantry.find(x => x.id === id) : null;
   switch (a) {
-    case 'tab': state.tab = t.dataset.tab; plan.moveId = null; save(); render(); scrollTo(0,0); break;
+    case 'tab': starting = false; state.tab = t.dataset.tab; plan.moveId = null; save(); render(); scrollTo(0,0); break;
+    case 'chat': openChat(); break;
+    case 'rsearch': openRecipeSearch(t.dataset.ctx); break;
+    case 'staples': openStaples(); break;
+    case 'hist': openHistory(t.dataset.id); break;
+    case 'sqr': openQrShare(); break;
+    case 'rcook': { const r = getRecipe(t.dataset.n); if (r) openCookMode({ name: r.name, items: scaledItems(r), memo: r.memo }); break; }
+    case 'scat': {
+      const sh = computeShop(), list = sh.buy.filter(b => catOf(b.name) === t.dataset.cat), all = list.every(b => state.shopChecked[b.key]);
+      const snap = snapState();
+      for (const b of list) { if (all) delete state.shopChecked[b.key]; else state.shopChecked[b.key] = true; }
+      save(); render(); showUndo(`${t.dataset.cat}を${all ? 'すべて外しました' : 'まとめてチェックしました'}`, snap); break;
+    }
+    case 'xfreq': {
+      const n = t.dataset.n, ua = (state.buyAmt || {})[n], la = state.lastAmt[n];
+      const tmp = ua ? { name:n, ...ua } : { name:n, qty: la ? la.qty : null, unit: la ? la.unit : defUnit(n), per: la?.per, perUnit: la?.perUnit };
+      openPicker(tmp, () => { state.extras.push({ id:uid(), name:n, qty:tmp.qty, unit:tmp.unit, per:tmp.per, perUnit:tmp.perUnit }); save(); render(); toast(`${n} をリストに追加しました`); });
+      break;
+    }
     case 'help': openHelp(); break;
     case 'backup': exportBackup(); break;
     case 'settings': openSettings(); break;
@@ -1616,7 +1671,8 @@ document.addEventListener('click', e => {
       const it = [...sh.buy, ...sh.check, ...sh.low].find(x => x.key === k); if (!it) break;
       const tmp = { name: it.name, qty: it.amount ?? null, unit: it.unit || (it.p && it.p.unit) || defUnit(it.name), per: it.per, perUnit: it.perUnit };
       if (tmp.qty == null && it.p && it.p.mode === 'qty') { if (it.p.pack) { tmp.qty = 1; tmp.unit = it.p.pack.unit; tmp.per = it.p.pack.n; tmp.perUnit = it.p.unit; } else tmp.qty = it.p.min ?? 1; }
-      openPicker(tmp, () => { (state.shopAmt ||= {})[k] = { qty: tmp.qty, unit: tmp.unit, per: tmp.per, perUnit: tmp.perUnit }; save(); render(); toast(`${it.name} を ${amtLabel(tmp.qty, tmp.unit, tmp.per, tmp.perUnit)} にしました`); });
+      const snapA = snapState();
+      openPicker(tmp, () => { (state.shopAmt ||= {})[k] = { qty: tmp.qty, unit: tmp.unit, per: tmp.per, perUnit: tmp.perUnit }; save(); render(); showUndo(`${it.name} を ${amtLabel(tmp.qty, tmp.unit, tmp.per, tmp.perUnit)} にしました`, snapA); });
       break;
     }
     case 'stockt': {
@@ -1625,10 +1681,10 @@ document.addEventListener('click', e => {
       if (!now) (state.noStockNames ||= {})[nm] = true; else delete state.noStockNames[nm];
       save(); render(); toast(!now ? `${nm} は在庫に入れません（次からも同じ設定）` : `${nm} は在庫に入れます`); break;
     }
-    case 'sskip': { (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); toast('「今回は買わない」にしました（下の欄から戻せます）'); break; }
+    case 'sskip': { const snapS = snapState(); (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); showUndo('「今回は買わない」にしました', snapS); break; }
     case 'sunskip': delete state.shopSkip[t.dataset.key]; save(); render(); break;
     case 'scheck': { const k = t.dataset.key; if (state.shopChecked[k]) delete state.shopChecked[k]; else state.shopChecked[k] = true; save(); render(); break; }
-    case 'xdel': state.extras = state.extras.filter(x => x.id !== id); save(); render(); break;
+    case 'xdel': { const snapX = snapState(); const x = state.extras.find(x => x.id === id); state.extras = state.extras.filter(x => x.id !== id); save(); render(); showUndo(`${x ? x.name : ''} をリストから消しました`, snapX); break; }
     case 'sdays': state.shopDays = +t.dataset.days; if (state.shopDays === 0 && !state.shopFrom) { state.shopFrom = todayStr(); state.shopTo = ymd(addDays(today0(), 6)); } save(); render(); break;
     case 'sapply': openApply(); break;
     case 'sshare': shareShop(); break;
@@ -1652,10 +1708,18 @@ document.addEventListener('click', e => {
    起動
    ========================================================= */
 state = load();
+/* 作った確認の記録は、消えた献立や古い物を整理 */
+{ const ids = new Set(state.meals.map(m => m.id)); for (const k in (state.askedDone || {})) if (!ids.has(k)) delete state.askedDone[k]; }
 applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 acInit();
+starting = state.startMenu !== false;
+const imported = checkHashImport();
+if (imported) starting = false;
 render();
+if (!imported) setTimeout(checkPastMeals, 400);
+/* アプリを開いたままQRのリンクを開いたときも受け取る */
+window.addEventListener('hashchange', () => { if (checkHashImport()) { starting = false; render(); } });
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeLock === null && state.tab === 'shop') render(); });

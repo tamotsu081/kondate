@@ -287,3 +287,45 @@ details.box[open] summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 .srow.checked{opacity:1}
 .srow.checked .sname,.srow.checked .ssub,.srow.checked .sbtn{opacity:.5}
 .srow.nostock .box{background:#9a958c;border-color:#9a958c}
+
+/* ---------- 第2弾：元に戻す ---------- */
+.undobar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(128px + env(safe-area-inset-bottom));z-index:450;display:flex;align-items:center;gap:10px;background:#333;color:#fff;border-radius:22px;padding:6px 8px 6px 16px;box-shadow:0 4px 16px rgba(0,0,0,.25);max-width:94vw;font-size:14px}
+.undobar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.undobar button{min-height:34px;padding:2px 12px;border-radius:17px;background:#fff;color:#333;font-weight:bold;border:0;white-space:nowrap}
+.toast{bottom:calc(185px + env(safe-area-inset-bottom))}
+/* 売り場ごとのまとめてチェック */
+.catttl{display:flex;align-items:center;gap:8px}
+.catttl .catchk{min-height:30px;padding:1px 10px;font-size:12px;border-radius:15px;margin-left:auto;font-weight:normal}
+/* スタート画面 */
+.start{display:flex;flex-direction:column;gap:12px;padding-top:6px}
+.startdate{font-size:20px;font-weight:bold;margin:4px 4px 2px}
+.startcard{display:flex;align-items:center;gap:14px;text-align:left;padding:18px 16px;border-radius:16px;min-height:92px;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.05)}
+.startcard .si{font-size:38px;line-height:1}
+.startcard .st{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.startcard .st b{font-size:22px}
+.startcard .st small{font-size:13px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.startcard .sa{font-size:28px;color:var(--sub)}
+/* 調理モード */
+.cook{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.cookhead{display:flex;align-items:center;padding:8px 10px 8px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.cookhead b{flex:1;font-size:18px}
+.cookhead .x{border:0;font-size:24px;background:transparent;color:var(--sub)}
+.cooktimers{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}
+.ctimer{background:var(--accent-soft);color:var(--accent-ink);border-radius:16px;padding:2px 4px 2px 12px;font-weight:bold;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.ctimer.done{background:var(--ng);color:#fff}
+.ctimer button{min-height:28px;padding:0 8px}
+.cookbody{flex:1;overflow:auto;padding:10px 18px}
+.cookstepno{color:var(--sub);font-weight:bold;margin-top:6px}
+.cookstep{font-size:26px;line-height:1.6;margin-top:10px;font-weight:bold}
+.cookitems .okrow{font-size:18px;padding:10px 2px}
+.cooknav{display:flex;gap:10px;padding:10px 14px calc(14px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.cooknav button{flex:1;min-height:56px;font-size:18px}
+/* 相談チャット */
+.chatbody{display:flex;flex-direction:column;min-height:40vh}
+.chatlog{display:flex;flex-direction:column;gap:8px}
+.bubble{max-width:88%;padding:8px 12px;border-radius:14px;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
+.bubble.me{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.bubble.ai{align-self:flex-start;background:var(--soft);border:1px solid var(--line);border-bottom-left-radius:4px}
+.chatfoot{flex-direction:column;align-items:stretch}
+.chatchips{flex-wrap:nowrap;overflow-x:auto}
+.chatchips button{flex:none}
