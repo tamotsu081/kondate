@@ -1109,7 +1109,13 @@ function computeShop(){
   const over = x => { const a = A[x.key]; if (a) { x.orig = { amount:x.amount, unit:x.unit }; x.amount = a.qty; x.unit = a.unit; x.edited = true; } return x; };
   buy.forEach(over); check.forEach(over); low.forEach(over);
   const skipped = [...buy, ...check, ...low].filter(x => K[x.key]);
-  return { meals, inRange, buy: buy.filter(x => !K[x.key]), check: check.filter(x => !K[x.key]), ok, low: low.filter(x => !K[x.key]), extras, skipped };
+  /* 補充の候補：量を設定したら上の「買うもの」へ移す */
+  const buyF = buy.filter(x => !K[x.key]), checkF = check.filter(x => !K[x.key]);
+  for (const x of low) if (x.edited && !K[x.key]) buyF.push({ ...x, dishes:[], promoted:true });
+  /* 上のリストに同じ食材があるときは、候補から消す */
+  const upper = new Set([...buyF.map(x => x.name), ...checkF.map(x => x.name), ...extras.map(x => x.name)]);
+  const lowF = low.filter(x => !K[x.key] && !x.edited && !upper.has(x.name));
+  return { meals, inRange, buy: buyF, check: checkF, ok, low: lowF, extras, skipped };
 }
 function estimate(name, amount, unit){
   const pr = state.prices[name]; if (!pr || !pr.price) return null;
@@ -1135,6 +1141,7 @@ function renderShop(sh){
   const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}</div>` + sortChecked(groups[c]).map(b => {
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtAmount(b.amount, b.unit);
+    if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + `　在庫 ${fmtPantry(b.p)}` + (est != null ? `　約${yen(est)}` : ''));
     return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.orig ? b.orig.unit : b.unit)}）` : '') + editedTxt(b) + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
   const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
@@ -1171,7 +1178,7 @@ function renderShop(sh){
       <div class="addbar" style="margin-top:6px"><input id="xName" placeholder="例：牛乳、ティッシュ…"><button class="amt empty" id="xAmt">量</button><button id="xAdd">追加</button></div>
     </div>
     ${sh.check.length ? `<div class="sect warnsect"><h3>⚠ 在庫はあるけど量を確認 <span class="desc">単位が違うので自動で比べられなかった物</span></h3>${checkHtml}</div>` : ''}
-    ${sh.low.length ? `<div class="sect optsect"><h3>補充の候補 <span class="desc">常備品の不足・残り少ない調味料・在庫切れ</span></h3>${lowHtml}</div>` : ''}
+    ${sh.low.length ? `<div class="sect optsect"><h3>補充の候補 <span class="desc">量（✎）を設定すると上の「買うもの」に移ります</span></h3>${lowHtml}</div>` : ''}
     ${sh.inRange.length ? `<details class="box"><summary>📋 対象の献立（${sh.inRange.length - excluded}/${sh.inRange.length}）</summary>
       ${sh.inRange.sort((a,b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)).map(m => `<label class="mrow"><input type="checkbox" data-excl="${m.id}" ${state.shopExclude[m.id] ? '' : 'checked'}><span>${mdw(parseYmd(m.date))} ${esc(m.slot)}　<b>${esc(m.name || '(名前なし)')}</b></span></label>`).join('')}
       <div class="hint" style="padding:6px 0">チェックを外した献立の材料は、買い出しリストに入りません。</div></details>` : ''}
