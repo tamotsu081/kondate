@@ -93,7 +93,7 @@ for (const [name, type, src, tags] of PRESET_SRC) {
 const LS_KEY = 'kondate-kanri-v1';
 function defaultState(){
   return { meals:[], pantry:[], library:{}, recipeMeta:{}, hiddenPresets:{}, custom:{}, usage:{}, lastAmt:{}, prices:{}, spend:[],
-           shopChecked:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
+           shopChecked:{}, shopAmt:{}, shopSkip:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
            trash:[], lastBackup:'', tab:'plan', planView:'list', pantryPlace:'すべて', ver:2 };
 }
 function load(){
@@ -1104,7 +1104,12 @@ function computeShop(){
   const low = state.pantry.filter(p => !buyNames.has(p.name) && (p.staple ? isLow(p) : (p.mode === 'level' ? p.level !== '多い' && p.level !== '半分' : !isAvail(p))))
     .map(p => ({ key:'o:' + p.id, name:p.name, unit:p.unit, p }));
   const extras = state.extras.map(x => ({ ...x, key:'e:' + x.id }));
-  return { meals, inRange, buy, check, ok, low, extras };
+  /* 手で変えた量・「今回は買わない」を反映 */
+  const A = state.shopAmt || {}, K = state.shopSkip || {};
+  const over = x => { const a = A[x.key]; if (a) { x.orig = { amount:x.amount, unit:x.unit }; x.amount = a.qty; x.unit = a.unit; x.edited = true; } return x; };
+  buy.forEach(over); check.forEach(over); low.forEach(over);
+  const skipped = [...buy, ...check, ...low].filter(x => K[x.key]);
+  return { meals, inRange, buy: buy.filter(x => !K[x.key]), check: check.filter(x => !K[x.key]), ok, low: low.filter(x => !K[x.key]), extras, skipped };
 }
 function estimate(name, amount, unit){
   const pr = state.prices[name]; if (!pr || !pr.price) return null;
@@ -1117,8 +1122,11 @@ function renderShop(sh){
   const C = state.shopChecked;
   const row = (key, name, amt, sub, delId) => `<div class="swipe"><div class="under chk">✓ チェック</div>
     <div class="srow ${C[key]?'checked':''}" data-act="scheck" data-swipe="shop" data-key="${esc(key)}">
-      <span class="box"></span><span class="sname">${esc(name)}</span><span class="samt">${esc(amt)}</span>${delId ? `<button class="idel" data-act="xdel" data-id="${delId}" aria-label="削除">×</button>` : '<span></span>'}
+      <span class="box"></span><span class="sname">${esc(name)}</span>
+      <button class="samt sbtn" data-act="samt" data-key="${esc(key)}" aria-label="${esc(name)}の量を変える">${esc(amt || '量')}<small>✎</small></button>
+      ${delId ? `<button class="idel" data-act="xdel" data-id="${delId}" aria-label="削除">×</button>` : `<button class="idel" data-act="sskip" data-key="${esc(key)}" aria-label="今回は買わない">×</button>`}
       ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}</div></div>`;
+  const editedTxt = x => x.edited ? `　✎変更済み（元：${x.orig.amount == null ? (x.refill ? '補充' : '量未定') : fmtAmount(x.orig.amount, x.orig.unit)}）` : '';
   const sortChecked = arr => arr.slice().sort((a,b) => (C[a.key]?1:0) - (C[b.key]?1:0));
   const dishTxt = d => d.slice(0,3).join('・') + (d.length > 3 ? ` ほか${d.length-3}品` : '');
   let total = 0, priced = 0;
@@ -1127,10 +1135,10 @@ function renderShop(sh){
   const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}</div>` + sortChecked(groups[c]).map(b => {
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtAmount(b.amount, b.unit);
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.unit)}）` : '') + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.orig ? b.orig.unit : b.unit)}）` : '') + editedTxt(b) + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
-  const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, '要確認', `必要 ${fmtAmount(c.qty, c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
-  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, fmtPantry(o.p), (o.p.staple ? '常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : ''))).join('');
+  const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
+  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, o.edited ? amtLabel(o.amount, o.unit) : '量', `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : ''))).join('');
   const extraHtml = sortChecked(sh.extras).map(x => { const est = estimate(x.name, x.qty, x.unit); if (est != null) { total += est; priced++; } return row(x.key, x.name, x.unit ? amtLabel(x.qty, x.unit) : '', est != null ? `約${yen(est)}` : '', x.id); }).join('');
   const okHtml = sh.ok.map(o => `<div class="okrow"><span>${esc(o.name)}　<small style="color:var(--sub)">必要 ${esc(o.hasNum ? fmtAmount(o.qty,o.unit) : o.unit)}</small></span><span>在庫 ${esc(fmtPantry(o.have))}</span></div>`).join('');
   const all = [...sh.buy, ...sh.check, ...sh.low, ...sh.extras];
@@ -1167,6 +1175,7 @@ function renderShop(sh){
     ${sh.inRange.length ? `<details class="box"><summary>📋 対象の献立（${sh.inRange.length - excluded}/${sh.inRange.length}）</summary>
       ${sh.inRange.sort((a,b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)).map(m => `<label class="mrow"><input type="checkbox" data-excl="${m.id}" ${state.shopExclude[m.id] ? '' : 'checked'}><span>${mdw(parseYmd(m.date))} ${esc(m.slot)}　<b>${esc(m.name || '(名前なし)')}</b></span></label>`).join('')}
       <div class="hint" style="padding:6px 0">チェックを外した献立の材料は、買い出しリストに入りません。</div></details>` : ''}
+    ${sh.skipped.length ? `<details class="box"><summary>🚫 今回は買わない物（${sh.skipped.length}品）</summary>${sh.skipped.map(x => `<div class="okrow"><span>${esc(x.name)}</span><button class="small" data-act="sunskip" data-key="${esc(x.key)}">リストに戻す</button></div>`).join('')}</details>` : ''}
     ${sh.ok.length ? `<details class="box"><summary style="color:var(--ok)">✅ 在庫で足りている材料（${sh.ok.length}品）</summary>${okHtml}</details>` : ''}
     <details class="box" id="spendBox" ${state._spendOpen ? 'open' : ''}><summary>💴 食費の記録（今月 <span class="money">${yen(sumOf(ym))}</span>）</summary>
       <div class="row2"><input type="number" inputmode="numeric" id="spAmt" placeholder="支払った金額（円）"><input type="date" id="spDate" value="${todayStr()}"></div>
@@ -1243,8 +1252,8 @@ function openApply(){
   const sh = computeShop(), C = state.shopChecked;
   const rows = [];
   for (const b of sh.buy) if (C[b.key]) rows.push({ kind:'buy', name:b.name, qty:b.amount, unit:b.unit, ref:b, simple: !!b.refill || pantryOf(b.name).some(p => p.mode !== 'qty') });
-  for (const c of sh.check) if (C[c.key]) rows.push({ kind:'check', name:c.name, qty:1, unit: (c.haves.find(p => p.qty != null) || c.haves[0]).unit, ref:c });
-  for (const o of sh.low) if (C[o.key]) rows.push({ kind:'low', name:o.name, qty: o.p.mode === 'qty' ? (o.p.min ?? 1) : null, unit:o.p.unit, ref:o, simple: o.p.mode !== 'qty' });
+  for (const c of sh.check) if (C[c.key]) rows.push({ kind:'check', name:c.name, qty: c.edited ? c.amount : 1, unit: c.edited ? c.unit : (c.haves.find(p => p.qty != null) || c.haves[0]).unit, ref:c });
+  for (const o of sh.low) if (C[o.key]) rows.push({ kind:'low', name:o.name, qty: o.edited ? o.amount : (o.p.mode === 'qty' ? (o.p.min ?? 1) : null), unit: o.edited ? o.unit : o.p.unit, ref:o, simple: o.p.mode !== 'qty' });
   for (const x of sh.extras) if (C[x.key]) rows.push({ kind:'extra', name:x.name, qty:x.qty, unit:x.unit || defUnit(x.name), ref:x, simple: !getIng(x.name) });
   const unchecked = [...sh.buy, ...sh.extras].filter(x => !C[x.key]);
   const draw = () => rows.map((r, i) => `<div class="mrow"><span class="sp"><b>${esc(r.name)}</b>${r.simple ? '<br><span class="hint">' + (r.kind === 'extra' && !getIng(r.name) ? '在庫には入れずリストから消します' : '在庫を「あり／多い」にします') + '</span>' : ''}</span>${r.simple ? '' : `<button class="amt" data-i="${i}">${esc(amtLabel(r.qty, r.unit))}</button>`}</div>`).join('');
@@ -1258,12 +1267,12 @@ function openApply(){
     if (!e.target.closest('.apOk')) return;
     for (const r of rows) {
       if (r.kind === 'buy') addToPantry(r.name, r.qty, r.unit);
-      else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); }
-      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); } }
+      else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); else if (!p) addToPantry(r.name, r.qty, r.unit); }
+      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); } else addToPantry(r.name, r.qty, r.unit); }
       else if (r.kind === 'extra') { if (getIng(r.name)) addToPantry(r.name, r.qty, r.unit); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
       bumpUsage(r.name);
     }
-    state.shopChecked = {};
+    state.shopChecked = {}; state.shopAmt = {}; state.shopSkip = {};
     save(); M.close(); render(); toast(`${rows.length}品を在庫に反映しました`);
   });
 }
@@ -1519,6 +1528,17 @@ document.addEventListener('click', e => {
       break;
     }
     /* 買い出し */
+    case 'samt': {
+      const k = t.dataset.key, sh = computeShop();
+      if (k.startsWith('e:')) { const x = state.extras.find(x => 'e:' + x.id === k); if (x) { if (!x.unit) x.unit = defUnit(x.name); openPicker(x, () => { save(); render(); }); } break; }
+      const it = [...sh.buy, ...sh.check, ...sh.low].find(x => x.key === k); if (!it) break;
+      const tmp = { name: it.name, qty: it.amount ?? null, unit: it.unit || (it.p && it.p.unit) || defUnit(it.name) };
+      if (tmp.qty == null && it.p && it.p.mode === 'qty') tmp.qty = it.p.min ?? 1;
+      openPicker(tmp, () => { (state.shopAmt ||= {})[k] = { qty: tmp.qty, unit: tmp.unit }; save(); render(); toast(`${it.name} を ${amtLabel(tmp.qty, tmp.unit)} にしました`); });
+      break;
+    }
+    case 'sskip': { (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); toast('「今回は買わない」にしました（下の欄から戻せます）'); break; }
+    case 'sunskip': delete state.shopSkip[t.dataset.key]; save(); render(); break;
     case 'scheck': { const k = t.dataset.key; if (state.shopChecked[k]) delete state.shopChecked[k]; else state.shopChecked[k] = true; save(); render(); break; }
     case 'xdel': state.extras = state.extras.filter(x => x.id !== id); save(); render(); break;
     case 'sdays': state.shopDays = +t.dataset.days; if (state.shopDays === 0 && !state.shopFrom) { state.shopFrom = todayStr(); state.shopTo = ymd(addDays(today0(), 6)); } save(); render(); break;
