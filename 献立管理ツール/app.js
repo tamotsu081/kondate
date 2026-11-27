@@ -1179,7 +1179,7 @@ function renderShop(sh){
       ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}
       ${C[key] ? `<span class="stockline"><button class="stockt ${ns ? 'off' : 'on'}" data-act="stockt" data-key="${esc(key)}" data-name="${esc(name)}">${ns ? '🚫 在庫に入れない（チェックだけ）' : '📦 在庫に入れる'}</button><span class="hint">タップで切り替え</span></span>` : ''}</div></div>`; };
   const editedTxt = x => x.edited ? `　✎変更済み（元：${x.orig.amount == null ? (x.refill ? '補充' : '量未定') : fmtPack(x.orig.amount, x.orig.unit, x.orig.per, x.orig.perUnit)}）` : '';
-  const sortChecked = arr => arr.slice().sort((a,b) => (C[a.key]?1:0) - (C[b.key]?1:0));
+  const sortChecked = arr => arr; /* チェックしても並び順は変えない */
   const dishTxt = d => d.slice(0,3).join('・') + (d.length > 3 ? ` ほか${d.length-3}品` : '');
   let total = 0, priced = 0;
   const groups = {};
