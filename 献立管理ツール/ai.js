@@ -359,22 +359,27 @@ async function aiReceipt(){
 ・items：買った品物を1行ずつ。rawName はレシートの表記のまま、name は一般的な食材名に直したもの（例：「国産若鶏もも」→「鶏もも肉」、「ﾀﾏﾈｷﾞ」→「玉ねぎ」）。
 ・food：食材・調味料・飲み物なら true、日用品（ティッシュ・洗剤など）や袋代なら false。
 ・qty と unit：パックや袋の数。重さ（g）が書いてあれば g で。分からなければ qty=1、unit は「個」「袋」「パック」などそれらしいもの。
+・1つの袋・パック・箱に複数入っている物（卵10個入り、プリン3個パック、ヨーグルト4個パックなど）は、unit を「パック」や「袋」にし、per に中身の数、perUnit に中身の単位（個など）を入れます。それ以外は per と perUnit を null にします。
 ・price：その品物の金額（値引き後、税込が分かれば税込）。値引きや割引の行は品物に含めず金額に反映します。
 ${aiRules()}` } ],
     schema: { type:'OBJECT', properties:{
       store:{type:'STRING', nullable:true}, date:{type:'STRING', nullable:true}, total:{type:'NUMBER', nullable:true},
-      items:{ type:'ARRAY', items:{ type:'OBJECT', properties:{ rawName:{type:'STRING'}, name:{type:'STRING'}, qty:{type:'NUMBER', nullable:true}, unit:{type:'STRING', enum:UNITS}, price:{type:'NUMBER', nullable:true}, food:{type:'BOOLEAN'} }, required:['name','unit','food'] } }
+      items:{ type:'ARRAY', items:{ type:'OBJECT', properties:{ rawName:{type:'STRING'}, name:{type:'STRING'}, qty:{type:'NUMBER', nullable:true}, unit:{type:'STRING', enum:UNITS}, per:{type:'NUMBER', nullable:true}, perUnit:{type:'STRING', nullable:true, enum:['個','本','枚','切れ','玉','g','ml']}, price:{type:'NUMBER', nullable:true}, food:{type:'BOOLEAN'} }, required:['name','unit','food'] } }
     }, required:['items'] },
     temperature: 0.1
   }));
   if (!r) return;
-  const rows = (r.items || []).map(it => { const n = normItems([it])[0] || { name: it.name, qty:null, unit:'個' }; return { ...n, raw: it.rawName || '', price: typeof it.price === 'number' ? Math.round(it.price) : null, on: !!it.food }; });
+  const rows = (r.items || []).map(it => {
+    const n = normItems([it])[0] || { name: it.name, qty:null, unit:'個' };
+    const packOk = PACK_UNITS.includes(n.unit) && typeof it.per === 'number' && it.per > 1 && INNER_UNITS.includes(it.perUnit);
+    return { ...n, ...(packOk ? { per: Math.round(it.per), perUnit: it.perUnit } : {}), raw: it.rawName || '', price: typeof it.price === 'number' ? Math.round(it.price) : null, on: !!it.food };
+  });
   showReceipt({ store: r.store || '', date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : todayStr(), total: typeof r.total === 'number' ? Math.round(r.total) : null, rows });
 }
 function showReceipt(rc){
   const draw = () => rc.rows.map((x, i) => `<div class="mrow"><input type="checkbox" data-on="${i}" ${x.on ? 'checked' : ''}>
       <span class="sp"><input data-nm="${i}" value="${esc(x.name)}" style="padding:5px 8px;font-size:15px">${x.raw ? `<span class="hint">${esc(x.raw)}</span>` : ''}</span>
-      <button class="amt small" data-am="${i}">${esc(amtLabel(x.qty, x.unit))}</button><span class="money" style="min-width:4.5em;text-align:right">${x.price != null ? yen(x.price) : ''}</span></div>`).join('');
+      <button class="amt small" data-am="${i}">${esc(amtLabel(x.qty, x.unit, x.per, x.perUnit))}</button><span class="money" style="min-width:4.5em;text-align:right">${x.price != null ? yen(x.price) : ''}</span></div>`).join('');
   const M = openModal(`${mhead('📷 レシートの読み取り結果')}<div class="mbody">
       <div class="hint">チェックした物を在庫に入れます。名前や量が違うときは直してください（日用品は最初からチェックを外しています）。</div>
       <div class="rcList" style="margin-top:6px">${draw()}</div>
@@ -393,7 +398,7 @@ function showReceipt(rc){
   root.addEventListener('click', e => {
     const a = e.target.closest('[data-am]'); if (!a) return;
     const x = rc.rows[+a.dataset.am]; x.name = canonName(x.name);
-    openPicker(x, () => { a.textContent = amtLabel(x.qty, x.unit); });
+    openPicker(x, () => { a.textContent = amtLabel(x.qty, x.unit, x.per, x.perUnit); });
   });
   $('.rcOk', root).addEventListener('click', () => {
     const doPantry = $('.rcPantry', root).checked, doSpend = $('.rcSpend', root).checked, doPrice = $('.rcPrice', root).checked;
@@ -401,7 +406,8 @@ function showReceipt(rc){
     for (const x of rc.rows) {
       if (!x.on) continue;
       const name = canonName(x.name); if (!name) continue;
-      if (doPantry) { addToPantry(name, x.qty, x.unit); bumpUsage(name); n++; }
+      if (x.per && x.perUnit) rememberPack(name, x.unit, x.per, x.perUnit);
+      if (doPantry) { const y = toInner(x); const pp = addToPantry(name, y.qty, y.unit); if (pp && y.pack) pp.pack = y.pack; bumpUsage(name); n++; }
       if (doPrice && x.price) state.prices[name] = { price: x.price, qty: x.qty ?? 1, unit: x.unit };
       state.extras = state.extras.filter(e => e.name !== name);
     }

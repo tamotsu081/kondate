@@ -278,3 +278,12 @@ details.box[open] summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 .warnsect .srow .sbtn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
 .optsect .srow .sbtn{color:var(--sub);background:var(--soft);border-color:var(--line);font-size:15px}
 .srow.checked .sbtn{opacity:.7}
+
+/* 買い出し：チェックしたときの「在庫に入れる／入れない」 */
+.stockline{grid-column:2/5;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px}
+.stockt{min-height:36px;padding:3px 12px;font-size:13px;border-radius:18px;font-weight:bold}
+.stockt.on{background:var(--ok-soft);color:var(--ok);border-color:var(--ok)}
+.stockt.off{background:var(--chip);color:var(--sub);border-color:var(--line)}
+.srow.checked{opacity:1}
+.srow.checked .sname,.srow.checked .ssub,.srow.checked .sbtn{opacity:.5}
+.srow.nostock .box{background:#9a958c;border-color:#9a958c}

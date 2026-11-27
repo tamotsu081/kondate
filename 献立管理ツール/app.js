@@ -49,7 +49,20 @@ function fmtAmount(q, u){
   if (q == null) return u;
   return PREFIX_UNITS.includes(u) ? u + fmtQty(q) : fmtQty(q) + u;
 }
-const amtLabel = (q, u) => !u ? '量' : (q == null && unitKind(u) !== 'free') ? '量未定' : fmtAmount(q, u);
+/* 1袋(6個) のような「入り数」 */
+const PACK_UNITS = ['袋','パック','箱','缶'];
+const INNER_UNITS = ['個','本','枚','切れ','玉','g','ml'];
+const PER_CHIPS = [2,3,4,5,6,8,10,12,15,20];
+function fmtPack(q, u, per, pu){ const b = fmtAmount(q, u); return (per && pu && q != null && PACK_UNITS.includes(u)) ? `${b}(${fmtAmount(r3(q * per), pu)})` : b; }
+const amtLabel = (q, u, per, pu) => !u ? '量' : (q == null && unitKind(u) !== 'free') ? (per && pu ? `量未定(1${u}${per}${pu}入り)` : '量未定') : fmtPack(q, u, per, pu);
+/* 入り数つきの量を、中身の単位（個など）に直す */
+function toInner(it){
+  const { per, perUnit, ...rest } = it;
+  if (per && perUnit && PACK_UNITS.includes(it.unit)) return { ...rest, qty: it.qty == null ? null : r3(it.qty * per), unit: perUnit, pack: { unit: it.unit, n: per } };
+  return rest;
+}
+const packOf = name => (state.packs || {})[name] || null;
+function rememberPack(name, unit, per, pu){ if (name && per && pu && PACK_UNITS.includes(unit)) (state.packs ||= {})[name] = { unit, n: per, inner: pu }; }
 function parseQty(s){
   s = String(s ?? '').normalize('NFKC').replace(/\s+/g,' ').trim();
   if (!s) return null;
@@ -93,7 +106,7 @@ for (const [name, type, src, tags] of PRESET_SRC) {
 const LS_KEY = 'kondate-kanri-v1';
 function defaultState(){
   return { meals:[], pantry:[], library:{}, recipeMeta:{}, hiddenPresets:{}, custom:{}, usage:{}, lastAmt:{}, prices:{}, spend:[],
-           shopChecked:{}, shopAmt:{}, shopSkip:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
+           shopChecked:{}, shopAmt:{}, shopSkip:{}, shopNoStock:{}, noStockNames:{}, packs:{}, extras:[], shopDays:7, shopFrom:'', shopTo:'', shopExclude:{}, people:2, theme:'auto',
            trash:[], lastBackup:'', tab:'plan', planView:'list', pantryPlace:'すべて', ver:2 };
 }
 function load(){
@@ -386,13 +399,21 @@ function recipeSource(q){
 function openPicker(item, onDone){
   acHide();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  const cur = { qty: item.qty ?? null, unit: item.unit || defUnit(item.name) };
+  const cur = { qty: item.qty ?? null, unit: item.unit || defUnit(item.name), per: item.per || null, perUnit: item.perUnit || null };
+  const autoPack = () => { const pkI = packOf(item.name); if (!cur.per && pkI && pkI.unit === cur.unit) { cur.per = pkI.n; cur.perUnit = pkI.inner; } };
+  autoPack();
   const ov = document.createElement('div'); ov.className = 'pk-ov';
   const pk = document.createElement('div'); pk.className = 'picker';
   ov.appendChild(pk); document.body.appendChild(ov);
   let showAll = false;
   const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
-  const done = () => { item.qty = cur.qty == null ? null : r3(cur.qty); item.unit = cur.unit; close(); onDone && onDone(); };
+  const done = () => {
+    item.qty = cur.qty == null ? null : r3(cur.qty); item.unit = cur.unit;
+    if (PACK_UNITS.includes(cur.unit) && cur.per && cur.perUnit) { item.per = cur.per; item.perUnit = cur.perUnit; rememberPack(item.name, cur.unit, cur.per, cur.perUnit); }
+    else { delete item.per; delete item.perUnit; }
+    close(); onDone && onDone();
+  };
+  const innerDefault = () => { const d = defUnit(item.name); return INNER_UNITS.includes(d) ? d : '個'; };
   const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', e => { if (e.target === ov) close(); });
@@ -406,16 +427,21 @@ function openPicker(item, onDone){
     const k = unitKind(cur.unit);
     pk.innerHTML = `
       <div class="pk-head"><b>${esc(item.name || '量を選ぶ')}</b>
-        ${k === 'free' ? `<span class="pk-cur">${esc(cur.unit)}</span>` : `<span class="pk-step"><button data-st="-1" aria-label="減らす">−</button><span class="pk-cur">${esc(cur.qty == null ? '—' : fmtAmount(cur.qty, cur.unit))}</span><button data-st="1" aria-label="増やす">＋</button></span>`}</div>
+        ${k === 'free' ? `<span class="pk-cur">${esc(cur.unit)}</span>` : `<span class="pk-step"><button data-st="-1" aria-label="減らす">−</button><span class="pk-cur">${esc(cur.qty == null ? '—' : fmtPack(cur.qty, cur.unit, cur.per, cur.perUnit))}</span><button data-st="1" aria-label="増やす">＋</button></span>`}</div>
       <div class="pk-lbl">単位</div>
       <div class="pk-units">${unitList().map(u => `<button data-u="${esc(u)}" class="${u===cur.unit?'on':''}">${esc(u)}</button>`).join('')}${showAll ? '' : '<button class="pk-more" data-more="1">他の単位…</button>'}</div>
+      ${PACK_UNITS.includes(cur.unit) ? `<div class="pk-lbl">1${esc(cur.unit)}の中身の数（個包装・まとめ売りのとき）</div>
+      <div class="pk-units"><button data-per="0" class="${!cur.per?'on':''}">なし</button>${PER_CHIPS.map(n => `<button data-per="${n}" class="${cur.per===n?'on':''}">${n}</button>`).join('')}<input class="pkPerIn" inputmode="numeric" placeholder="他の数" value="${cur.per && !PER_CHIPS.includes(cur.per) ? cur.per : ''}" style="width:5.5em;padding:4px 8px;font-size:15px;min-height:36px"></div>
+      ${cur.per ? `<div class="pk-units" style="margin-top:5px">${INNER_UNITS.map(u => `<button data-pu="${u}" class="${cur.perUnit===u?'on':''}">${u}</button>`).join('')}</div><div class="hint" style="margin-top:4px">1${esc(cur.unit)}に${cur.per}${esc(cur.perUnit)}入り。在庫は中身の数（${esc(cur.perUnit)}）で記録します。</div>` : ''}` : ''}
       ${k === 'free' ? '<div class="pk-lbl">「少々」「適量」は単位をタップすると決定します</div>' : `
       <div class="pk-lbl">量（タップで決定）</div>
-      <div class="pk-qty">${QTY_CHIPS[k].map(q => `<button data-q="${q}" class="${cur.qty!=null && Math.abs(cur.qty-q)<1e-6?'on':''}">${esc(fmtAmount(q, cur.unit))}</button>`).join('')}</div>
+      <div class="pk-qty">${QTY_CHIPS[k].map(q => `<button data-q="${q}" class="${cur.qty!=null && Math.abs(cur.qty-q)<1e-6?'on':''}">${esc(fmtPack(q, cur.unit, cur.per, cur.perUnit))}</button>`).join('')}</div>
       <div class="pk-custom"><input class="pkIn" inputmode="decimal" placeholder="その他の量（例: 1.5 / 1と1/2 / 120）"><button class="pkOk">OK</button></div>`}
       <div class="pk-foot"><button class="pkLater">量は後で</button><button class="primary pkDone">決定</button></div>`;
     const inp = pk.querySelector('.pkIn');
     if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitInput(); } });
+    const pin = pk.querySelector('.pkPerIn');
+    if (pin) pin.addEventListener('change', () => { const n = parseInt(pin.value.normalize('NFKC'), 10); if (n > 0) { cur.per = n; if (!cur.perUnit) cur.perUnit = innerDefault(); } render(); });
   }
   function commitInput(){
     const inp = pk.querySelector('.pkIn');
@@ -428,6 +454,8 @@ function openPicker(item, onDone){
   pk.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.more) { showAll = true; render(); return; }
+    if (b.dataset.per !== undefined) { const n = +b.dataset.per; cur.per = n || null; if (cur.per && !cur.perUnit) cur.perUnit = innerDefault(); render(); return; }
+    if (b.dataset.pu) { cur.perUnit = b.dataset.pu; render(); return; }
     if (b.dataset.st) {
       const dir = +b.dataset.st, s = stepOf(cur.qty, cur.unit);
       if (cur.qty == null) cur.qty = dir > 0 ? (unitKind(cur.unit) === 'g' ? 100 : 1) : 0;
@@ -440,6 +468,7 @@ function openPicker(item, onDone){
       cur.unit = u;
       if (unitKind(u) === 'free') { cur.qty = null; done(); return; }
       if (unitKind(u) !== oldK) cur.qty = null;
+      if (!PACK_UNITS.includes(u)) { cur.per = null; cur.perUnit = null; } else { cur.per = null; cur.perUnit = null; autoPack(); }
       render(); return;
     }
     if (b.dataset.q) { cur.qty = +b.dataset.q; done(); return; }
@@ -470,12 +499,12 @@ function ingredientRows(container, getItems, onChange){
       const inp = document.createElement('input'); inp.value = it.name; inp.placeholder = '材料名（空欄タップで一覧）';
       const amt = document.createElement('button');
       const del = document.createElement('button'); del.className = 'idel'; del.textContent = '×'; del.setAttribute('aria-label','この材料を削除');
-      const upd = () => { amt.className = 'amt' + (it.unit ? '' : ' empty'); amt.textContent = amtLabel(it.qty, it.unit); };
+      const upd = () => { amt.className = 'amt' + (it.unit ? '' : ' empty'); amt.textContent = amtLabel(it.qty, it.unit, it.per, it.perUnit); };
       upd();
       const pick = () => openPicker(it, () => { upd(); onChange && onChange(); next(i); });
       const applyName = name => {
         it.name = name; inp.value = name;
-        if (it.qty == null) { const la = state.lastAmt[name]; if (la) { it.qty = la.qty; it.unit = la.unit; } else it.unit = defUnit(name); }
+        if (it.qty == null) { const la = state.lastAmt[name]; if (la) { it.qty = la.qty; it.unit = la.unit; if (la.per) { it.per = la.per; it.perUnit = la.perUnit; } } else it.unit = defUnit(name); }
       };
       inp.addEventListener('input', () => { it.name = inp.value; onChange && onChange(); });
       const w = attachAC(inp, {
@@ -492,7 +521,7 @@ function ingredientRows(container, getItems, onChange){
   render();
   return { render, focusLast: () => { ensureBlank(); render(); focusRow(getItems().length - 1); } };
 }
-const cleanItems = items => items.map(i => ({ ...i, name: canonName(i.name) })).filter(i => i.name)
+const cleanItems = items => items.map(i => { const x = toInner(i); delete x.pack; return { ...x, name: canonName(i.name) }; }).filter(i => i.name)
   .map(i => ({ name:i.name, qty:i.qty ?? null, unit: i.unit || defUnit(i.name) }));
 function rememberItems(items){
   for (const it of items) { learn(it.name, it.unit); bumpUsage(it.name); if (it.qty != null) state.lastAmt[it.name] = { qty:it.qty, unit:it.unit }; }
@@ -928,6 +957,7 @@ function renderPantry(){
     const tags = [];
     if (p.exp) { const d = daysBetween(t, p.exp); tags.push(`<span class="tag ${d < 0 ? 'ng' : d <= 2 ? 'ng' : d <= 4 ? 'warn' : ''}">${esc(expLabel(p.exp))}</span>`); }
     if (place === 'すべて') tags.push(`<span class="tag">${esc(p.place)}</span>`);
+    if (p.pack) tags.push(`<span class="tag">1${esc(p.pack.unit)}=${esc(fmtAmount(p.pack.n, p.unit))}</span>`);
     if (p.staple) tags.push('<span class="tag acc">常備品</span>');
     if (planned.has(p.name)) tags.push('<span class="tag ok">献立で使う</span>');
     let ctl;
@@ -959,14 +989,16 @@ function renderPantry(){
 
   const inp = $('#pName'), amt = $('#pAmt');
   inp.value = pNew.name;
-  const upd = () => { amt.className = 'amt' + (pNew.unit ? '' : ' empty'); amt.textContent = amtLabel(pNew.qty, pNew.unit); };
+  const upd = () => { amt.className = 'amt' + (pNew.unit ? '' : ' empty'); amt.textContent = amtLabel(pNew.qty, pNew.unit, pNew.per, pNew.perUnit); };
   upd();
-  const setName = n => { pNew.name = n; inp.value = n; if (pNew.qty == null) { const la = state.lastAmt[n]; if (la) { pNew.qty = la.qty; pNew.unit = la.unit; } else pNew.unit = defUnit(n); } upd(); };
+  const setName = n => { pNew.name = n; inp.value = n; if (pNew.qty == null) { const la = state.lastAmt[n]; if (la) { pNew.qty = la.qty; pNew.unit = la.unit; if (la.per) { pNew.per = la.per; pNew.perUnit = la.perUnit; } } else pNew.unit = defUnit(n); } upd(); };
   const commit = () => {
     pNew.name = canonName(inp.value || pNew.name);
     if (!pNew.name) { inp.focus(); return; }
-    const p = addToPantry(pNew.name, pNew.qty, pNew.unit || defUnit(pNew.name));
-    bumpUsage(pNew.name); if (pNew.qty != null) state.lastAmt[pNew.name] = { qty:pNew.qty, unit:pNew.unit };
+    const x = toInner({ ...pNew, unit: pNew.unit || defUnit(pNew.name) });
+    const p = addToPantry(pNew.name, x.qty, x.unit);
+    if (p && x.pack) p.pack = x.pack;
+    bumpUsage(pNew.name); if (pNew.qty != null) state.lastAmt[pNew.name] = { qty:pNew.qty, unit:pNew.unit, per:pNew.per, perUnit:pNew.perUnit };
     const nm = pNew.name; pNew = { name:'', qty:null, unit:'' };
     save(); render(); toast(`${nm} を在庫に追加しました${p && p.exp ? `（期限の目安 ${md(parseYmd(p.exp))}）` : ''}`);
   };
@@ -1106,7 +1138,14 @@ function computeShop(){
   const extras = state.extras.map(x => ({ ...x, key:'e:' + x.id }));
   /* 手で変えた量・「今回は買わない」を反映 */
   const A = state.shopAmt || {}, K = state.shopSkip || {};
-  const over = x => { const a = A[x.key]; if (a) { x.orig = { amount:x.amount, unit:x.unit }; x.amount = a.qty; x.unit = a.unit; x.edited = true; } return x; };
+  const over = x => {
+    const a = A[x.key];
+    if (a) { x.orig = { amount:x.amount, unit:x.unit, per:x.per, perUnit:x.perUnit }; x.amount = a.qty; x.unit = a.unit; x.per = a.per; x.perUnit = a.perUnit; x.edited = true; return x; }
+    /* 入り数を覚えている食材は、足りない分を「1パック(10個)」のように買う単位で出す */
+    const pkI = packOf(x.name);
+    if (pkI && x.amount != null && x.unit === pkI.inner && !x.refill && x.dishes) { x.innerNeed = x.amount; x.amount = Math.max(1, Math.ceil(x.amount / pkI.n - 1e-9)); x.unit = pkI.unit; x.per = pkI.n; x.perUnit = pkI.inner; }
+    return x;
+  };
   buy.forEach(over); check.forEach(over); low.forEach(over);
   const skipped = [...buy, ...check, ...low].filter(x => K[x.key]);
   /* 補充の候補：量を設定したら上の「買うもの」へ移す */
@@ -1117,6 +1156,12 @@ function computeShop(){
   const lowF = low.filter(x => !K[x.key] && !x.edited && !upper.has(x.name));
   return { meals, inRange, buy: buyF, check: checkF, ok, low: lowF, extras, skipped };
 }
+function isNoStock(key, name){
+  const k = (state.shopNoStock || {})[key];
+  if (k != null) return k;
+  if ((state.noStockNames || {})[name]) return true;
+  return key.startsWith('e:') && !getIng(name);
+}
 function estimate(name, amount, unit){
   const pr = state.prices[name]; if (!pr || !pr.price) return null;
   if (amount != null && pr.unit === unit && pr.qty > 0) return pr.price * amount / pr.qty;
@@ -1126,13 +1171,14 @@ let xNew = { name:'', qty:null, unit:'' };
 function renderShop(sh){
   const { s, e } = shopRange();
   const C = state.shopChecked;
-  const row = (key, name, amt, sub, delId) => `<div class="swipe"><div class="under chk">✓ チェック</div>
-    <div class="srow ${C[key]?'checked':''}" data-act="scheck" data-swipe="shop" data-key="${esc(key)}">
+  const row = (key, name, amt, sub, delId) => { const ns = isNoStock(key, name); return `<div class="swipe"><div class="under chk">✓ チェック</div>
+    <div class="srow ${C[key]?'checked':''} ${C[key] && ns ? 'nostock' : ''}" data-act="scheck" data-swipe="shop" data-key="${esc(key)}">
       <span class="box"></span><span class="sname">${esc(name)}</span>
       <button class="samt sbtn" data-act="samt" data-key="${esc(key)}" aria-label="${esc(name)}の量を変える">${esc(amt || '量')}<small>✎</small></button>
       ${delId ? `<button class="idel" data-act="xdel" data-id="${delId}" aria-label="削除">×</button>` : `<button class="idel" data-act="sskip" data-key="${esc(key)}" aria-label="今回は買わない">×</button>`}
-      ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}</div></div>`;
-  const editedTxt = x => x.edited ? `　✎変更済み（元：${x.orig.amount == null ? (x.refill ? '補充' : '量未定') : fmtAmount(x.orig.amount, x.orig.unit)}）` : '';
+      ${sub ? `<span class="ssub">${esc(sub)}</span>` : ''}
+      ${C[key] ? `<span class="stockline"><button class="stockt ${ns ? 'off' : 'on'}" data-act="stockt" data-key="${esc(key)}" data-name="${esc(name)}">${ns ? '🚫 在庫に入れない（チェックだけ）' : '📦 在庫に入れる'}</button><span class="hint">タップで切り替え</span></span>` : ''}</div></div>`; };
+  const editedTxt = x => x.edited ? `　✎変更済み（元：${x.orig.amount == null ? (x.refill ? '補充' : '量未定') : fmtPack(x.orig.amount, x.orig.unit, x.orig.per, x.orig.perUnit)}）` : '';
   const sortChecked = arr => arr.slice().sort((a,b) => (C[a.key]?1:0) - (C[b.key]?1:0));
   const dishTxt = d => d.slice(0,3).join('・') + (d.length > 3 ? ` ほか${d.length-3}品` : '');
   let total = 0, priced = 0;
@@ -1140,16 +1186,17 @@ function renderShop(sh){
   for (const b of sh.buy) (groups[catOf(b.name)] ||= []).push(b);
   const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}</div>` + sortChecked(groups[c]).map(b => {
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
-    const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtAmount(b.amount, b.unit);
+    const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
     if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + `　在庫 ${fmtPantry(b.p)}` + (est != null ? `　約${yen(est)}` : ''));
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.orig ? b.orig.unit : b.unit)}）` : '') + editedTxt(b) + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
-  const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
-  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, o.edited ? amtLabel(o.amount, o.unit) : '量', `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : ''))).join('');
-  const extraHtml = sortChecked(sh.extras).map(x => { const est = estimate(x.name, x.qty, x.unit); if (est != null) { total += est; priced++; } return row(x.key, x.name, x.unit ? amtLabel(x.qty, x.unit) : '', est != null ? `約${yen(est)}` : '', x.id); }).join('');
+  const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit, c.per, c.perUnit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
+  const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, o.edited ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量', `在庫 ${fmtPantry(o.p)}` + (o.p.staple ? '・常備品' : '') + (o.p.min != null ? `（最低 ${fmtAmount(o.p.min, o.p.unit)}）` : ''))).join('');
+  const extraHtml = sortChecked(sh.extras).map(x => { const est = estimate(x.name, x.qty, x.unit); if (est != null) { total += est; priced++; } return row(x.key, x.name, x.unit ? amtLabel(x.qty, x.unit, x.per, x.perUnit) : '', est != null ? `約${yen(est)}` : '', x.id); }).join('');
   const okHtml = sh.ok.map(o => `<div class="okrow"><span>${esc(o.name)}　<small style="color:var(--sub)">必要 ${esc(o.hasNum ? fmtAmount(o.qty,o.unit) : o.unit)}</small></span><span>在庫 ${esc(fmtPantry(o.have))}</span></div>`).join('');
   const all = [...sh.buy, ...sh.check, ...sh.low, ...sh.extras];
   const checkedN = all.filter(x => C[x.key]).length;
+  const stockN = all.filter(x => C[x.key] && !isNoStock(x.key, x.name)).length;
   const remain = sh.buy.filter(b => !C[b.key]).length + sh.extras.filter(x => !C[x.key]).length;
   const excluded = sh.inRange.filter(m => state.shopExclude[m.id]).length;
   const wake = 'wakeLock' in navigator;
@@ -1191,15 +1238,15 @@ function renderShop(sh){
       ${state.spend.filter(x => x.date.startsWith(ym)).sort((a,b) => b.date.localeCompare(a.date)).slice(0, 10).map(x => `<div class="okrow"><span>${md(parseYmd(x.date))} ${esc(x.memo || '')}</span><span class="money">${yen(x.amount)} <button class="idel small" data-act="spdel" data-id="${x.id}" aria-label="削除">×</button></span></div>`).join('')}
       <div class="hint" style="padding:6px 0">レシートの金額を入れると、月ごとの食費がわかります。</div>
     </details>
-    ${checkedN ? `<div class="floatbar"><button class="primary" data-act="sapply">✓ チェックした ${checkedN}品を在庫に追加</button></div>` : ''}`;
+    ${checkedN ? `<div class="floatbar"><button class="primary" data-act="sapply">${stockN ? `📦 ${stockN}品を在庫に追加${checkedN > stockN ? `（チェックだけ ${checkedN - stockN}品）` : ''}` : `✓ 買い物を終える（チェック ${checkedN}品）`}</button></div>` : ''}`;
 
   const inp = $('#xName'), amt = $('#xAmt');
   inp.value = xNew.name;
-  const upd = () => { amt.className = 'amt' + (xNew.unit ? '' : ' empty'); amt.textContent = amtLabel(xNew.qty, xNew.unit); };
+  const upd = () => { amt.className = 'amt' + (xNew.unit ? '' : ' empty'); amt.textContent = amtLabel(xNew.qty, xNew.unit, xNew.per, xNew.perUnit); };
   upd();
   const commit = () => {
     const name = canonName(inp.value || xNew.name); if (!name) { inp.focus(); return; }
-    state.extras.push({ id:uid(), name, qty:xNew.qty, unit:xNew.unit });
+    state.extras.push({ id:uid(), name, qty:xNew.qty, unit:xNew.unit, per:xNew.per, perUnit:xNew.perUnit });
     xNew = { name:'', qty:null, unit:'' }; save(); render();
   };
   inp.addEventListener('input', () => { xNew.name = inp.value; });
@@ -1223,9 +1270,9 @@ function shopText(){
   const lines = [`🛒 買い出しリスト（${mdw(s)}${ymd(s) !== ymd(e) ? '〜' + mdw(e) : ''}）`];
   const groups = {};
   for (const b of sh.buy) if (!state.shopChecked[b.key]) (groups[catOf(b.name)] ||= []).push(b);
-  for (const c of CATS) if (groups[c]) { lines.push(`【${c}】`); for (const b of groups[c]) lines.push(`・${b.name}${b.amount != null ? ' ' + fmtAmount(b.amount, b.unit) : ''}`); }
+  for (const c of CATS) if (groups[c]) { lines.push(`【${c}】`); for (const b of groups[c]) lines.push(`・${b.name}${b.amount != null ? ' ' + fmtPack(b.amount, b.unit, b.per, b.perUnit) : ''}`); }
   const ex = sh.extras.filter(x => !state.shopChecked[x.key]);
-  if (ex.length) { lines.push('【その他】'); for (const x of ex) lines.push(`・${x.name}${x.unit && x.qty != null ? ' ' + fmtAmount(x.qty, x.unit) : ''}`); }
+  if (ex.length) { lines.push('【その他】'); for (const x of ex) lines.push(`・${x.name}${x.unit && x.qty != null ? ' ' + fmtPack(x.qty, x.unit, x.per, x.perUnit) : ''}`); }
   const lw = sh.low.filter(o => !state.shopChecked[o.key]);
   if (lw.length) { lines.push('【できれば】'); for (const o of lw) lines.push(`・${o.name}`); }
   if (lines.length === 1) lines.push('（買う物はありません）');
@@ -1258,29 +1305,42 @@ async function toggleWake(){
 function openApply(){
   const sh = computeShop(), C = state.shopChecked;
   const rows = [];
-  for (const b of sh.buy) if (C[b.key]) rows.push({ kind:'buy', name:b.name, qty:b.amount, unit:b.unit, ref:b, simple: !!b.refill || pantryOf(b.name).some(p => p.mode !== 'qty') });
-  for (const c of sh.check) if (C[c.key]) rows.push({ kind:'check', name:c.name, qty: c.edited ? c.amount : 1, unit: c.edited ? c.unit : (c.haves.find(p => p.qty != null) || c.haves[0]).unit, ref:c });
-  for (const o of sh.low) if (C[o.key]) rows.push({ kind:'low', name:o.name, qty: o.edited ? o.amount : (o.p.mode === 'qty' ? (o.p.min ?? 1) : null), unit: o.edited ? o.unit : o.p.unit, ref:o, simple: o.p.mode !== 'qty' });
-  for (const x of sh.extras) if (C[x.key]) rows.push({ kind:'extra', name:x.name, qty:x.qty, unit:x.unit || defUnit(x.name), ref:x, simple: !getIng(x.name) });
+  const NS = x => isNoStock(x.key, x.name);
+  const onlyCheck = [...sh.buy, ...sh.check, ...sh.low, ...sh.extras].filter(x => C[x.key] && NS(x));
+  for (const b of sh.buy) if (C[b.key] && !NS(b)) rows.push({ kind:'buy', name:b.name, qty:b.amount, unit:b.unit, per:b.per, perUnit:b.perUnit, ref:b, simple: !!b.refill || pantryOf(b.name).some(p => p.mode !== 'qty') });
+  for (const c of sh.check) if (C[c.key] && !NS(c)) rows.push({ kind:'check', name:c.name, qty: c.edited ? c.amount : 1, unit: c.edited ? c.unit : (c.haves.find(p => p.qty != null) || c.haves[0]).unit, per:c.per, perUnit:c.perUnit, ref:c });
+  for (const o of sh.low) if (C[o.key] && !NS(o)) rows.push({ kind:'low', name:o.name, qty: o.edited ? o.amount : (o.p.mode === 'qty' ? (o.p.min ?? 1) : null), unit: o.edited ? o.unit : o.p.unit, per:o.per, perUnit:o.perUnit, ref:o, simple: o.p.mode !== 'qty' });
+  for (const x of sh.extras) if (C[x.key] && !NS(x)) rows.push({ kind:'extra', name:x.name, qty:x.qty, unit:x.unit || defUnit(x.name), per:x.per, perUnit:x.perUnit, ref:x, simple: !getIng(x.name) });
   const unchecked = [...sh.buy, ...sh.extras].filter(x => !C[x.key]);
-  const draw = () => rows.map((r, i) => `<div class="mrow"><span class="sp"><b>${esc(r.name)}</b>${r.simple ? '<br><span class="hint">' + (r.kind === 'extra' && !getIng(r.name) ? '在庫には入れずリストから消します' : '在庫を「あり／多い」にします') + '</span>' : ''}</span>${r.simple ? '' : `<button class="amt" data-i="${i}">${esc(amtLabel(r.qty, r.unit))}</button>`}</div>`).join('');
-  const M = openModal(`${mhead('在庫に追加する前に確認')}<div class="mbody">
-    <div class="hint">買った量が違うときは、量をタップして直してください。</div>
+  const draw = () => rows.map((r, i) => `<div class="mrow"><span class="sp"><b>${esc(r.name)}</b>${r.simple ? '<br><span class="hint">' + (r.kind === 'extra' && !getIng(r.name) ? '在庫には入れずリストから消します' : '在庫を「あり／多い」にします') + '</span>' : ''}</span>${r.simple ? '' : `<button class="amt" data-i="${i}">${esc(amtLabel(r.qty, r.unit, r.per, r.perUnit))}</button>`}</div>`).join('');
+  const M = openModal(`${mhead(rows.length ? '在庫に追加する前に確認' : '買い物を終える')}<div class="mbody">
+    ${rows.length ? '<div class="hint">買った量が違うときは、量をタップして直してください。</div>' : ''}
     <div class="aplist">${draw()}</div>
+    ${onlyCheck.length ? `<div class="lbl">チェックだけ（在庫には入れない）</div><div class="hint">${onlyCheck.map(x => esc(x.name)).join('、')}</div>` : ''}
     ${unchecked.length ? `<div class="notice warn" style="margin-top:12px">まだチェックしていない物が ${unchecked.length}品あります：${unchecked.map(x => esc(x.name)).join('、')}</div>` : ''}
-  </div><div class="mfoot"><span class="sp"></span><button data-close>戻る</button><button class="primary apOk">在庫に追加（${rows.length}品）</button></div>`);
+  </div><div class="mfoot"><span class="sp"></span><button data-close>戻る</button><button class="primary apOk">${rows.length ? `在庫に追加（${rows.length}品）` : '終える'}</button></div>`);
   M.el.addEventListener('click', e => {
     const b = e.target.closest('.aplist [data-i]'); if (b) { const r = rows[+b.dataset.i]; openPicker(r, () => { $('.aplist', M.el).innerHTML = draw(); }); return; }
     if (!e.target.closest('.apOk')) return;
-    for (const r of rows) {
-      if (r.kind === 'buy') addToPantry(r.name, r.qty, r.unit);
-      else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); else if (!p) addToPantry(r.name, r.qty, r.unit); }
-      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); } else addToPantry(r.name, r.qty, r.unit); }
-      else if (r.kind === 'extra') { if (getIng(r.name)) addToPantry(r.name, r.qty, r.unit); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
+    for (const r0 of rows) {
+      const r = { ...r0, ...toInner(r0) };
+      const addP = () => { const pp = addToPantry(r.name, r.qty, r.unit); if (pp && r.pack) pp.pack = r.pack; return pp; };
+      if (r.kind === 'buy') addP();
+      else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); else if (!p) addP(); }
+      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); if (r.pack) p.pack = r.pack; } else addP(); }
+      else if (r.kind === 'extra') { if (getIng(r.name)) addP(); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
       bumpUsage(r.name);
     }
-    state.shopChecked = {}; state.shopAmt = {}; state.shopSkip = {};
-    save(); M.close(); render(); toast(`${rows.length}品を在庫に反映しました`);
+    /* 「チェックだけ」の物：献立以外で買う物はリストから消し、献立の材料はチェックを残す（買った印） */
+    for (const x of onlyCheck) if (x.key.startsWith('e:')) state.extras = state.extras.filter(e => 'e:' + e.id !== x.key);
+    const keep = {};
+    for (const x of onlyCheck) if (!x.key.startsWith('e:')) keep[x.key] = true;
+    const keepAmt = {};
+    for (const k in keep) if (state.shopAmt[k]) keepAmt[k] = state.shopAmt[k];
+    state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {};
+    const keepNS = {}; for (const k in keep) if (state.shopNoStock[k] != null) keepNS[k] = state.shopNoStock[k];
+    state.shopNoStock = keepNS;
+    save(); M.close(); render(); toast(rows.length ? `${rows.length}品を在庫に反映しました` : '買い物を終えました');
   });
 }
 
@@ -1524,14 +1584,18 @@ document.addEventListener('click', e => {
     case 'pplace': state.pantryPlace = t.dataset.pl; save(); render(); break;
     case 'pminus': if (p) { stepPantry(p, -1); save(); render(); } break;
     case 'pplus': if (p) { stepPantry(p, 1); save(); render(); } break;
-    case 'pamt': if (p) openPicker(p, () => { if (p.qty) p.exp = p.exp || autoExp(p.name); save(); render(); }); break;
+    case 'pamt': if (p) openPicker(p, () => {
+      if (p.per && p.perUnit) { p.pack = { unit:p.unit, n:p.per }; p.qty = p.qty == null ? null : r3(p.qty * p.per); p.unit = p.perUnit; }
+      delete p.per; delete p.perUnit;
+      if (p.qty) p.exp = p.exp || autoExp(p.name); save(); render();
+    }); break;
     case 'ppres': if (p) { p.qty = p.qty === 0 ? null : 0; save(); render(); } break;
     case 'plevel': if (p) { p.level = t.dataset.l; save(); render(); } break;
     case 'pinfo': if (p) openPantryDetail(p); break;
     case 'pfreq': {
       const n = t.dataset.n, la = state.lastAmt[n];
-      const tmp = { name:n, qty: la ? la.qty : null, unit: la ? la.unit : defUnit(n) };
-      openPicker(tmp, () => { addToPantry(n, tmp.qty, tmp.unit); bumpUsage(n); if (tmp.qty != null) state.lastAmt[n] = { qty:tmp.qty, unit:tmp.unit }; save(); render(); toast(`${n} を在庫に追加しました`); });
+      const tmp = { name:n, qty: la ? la.qty : null, unit: la ? la.unit : defUnit(n), per: la?.per, perUnit: la?.perUnit };
+      openPicker(tmp, () => { const x = toInner(tmp); const pp = addToPantry(n, x.qty, x.unit); if (pp && x.pack) pp.pack = x.pack; bumpUsage(n); if (tmp.qty != null) state.lastAmt[n] = { qty:tmp.qty, unit:tmp.unit, per:tmp.per, perUnit:tmp.perUnit }; save(); render(); toast(`${n} を在庫に追加しました`); });
       break;
     }
     /* 買い出し */
@@ -1539,10 +1603,16 @@ document.addEventListener('click', e => {
       const k = t.dataset.key, sh = computeShop();
       if (k.startsWith('e:')) { const x = state.extras.find(x => 'e:' + x.id === k); if (x) { if (!x.unit) x.unit = defUnit(x.name); openPicker(x, () => { save(); render(); }); } break; }
       const it = [...sh.buy, ...sh.check, ...sh.low].find(x => x.key === k); if (!it) break;
-      const tmp = { name: it.name, qty: it.amount ?? null, unit: it.unit || (it.p && it.p.unit) || defUnit(it.name) };
-      if (tmp.qty == null && it.p && it.p.mode === 'qty') tmp.qty = it.p.min ?? 1;
-      openPicker(tmp, () => { (state.shopAmt ||= {})[k] = { qty: tmp.qty, unit: tmp.unit }; save(); render(); toast(`${it.name} を ${amtLabel(tmp.qty, tmp.unit)} にしました`); });
+      const tmp = { name: it.name, qty: it.amount ?? null, unit: it.unit || (it.p && it.p.unit) || defUnit(it.name), per: it.per, perUnit: it.perUnit };
+      if (tmp.qty == null && it.p && it.p.mode === 'qty') { if (it.p.pack) { tmp.qty = 1; tmp.unit = it.p.pack.unit; tmp.per = it.p.pack.n; tmp.perUnit = it.p.unit; } else tmp.qty = it.p.min ?? 1; }
+      openPicker(tmp, () => { (state.shopAmt ||= {})[k] = { qty: tmp.qty, unit: tmp.unit, per: tmp.per, perUnit: tmp.perUnit }; save(); render(); toast(`${it.name} を ${amtLabel(tmp.qty, tmp.unit, tmp.per, tmp.perUnit)} にしました`); });
       break;
+    }
+    case 'stockt': {
+      const k = t.dataset.key, nm = t.dataset.name, now = isNoStock(k, nm);
+      (state.shopNoStock ||= {})[k] = !now;
+      if (!now) (state.noStockNames ||= {})[nm] = true; else delete state.noStockNames[nm];
+      save(); render(); toast(!now ? `${nm} は在庫に入れません（次からも同じ設定）` : `${nm} は在庫に入れます`); break;
     }
     case 'sskip': { (state.shopSkip ||= {})[t.dataset.key] = true; delete state.shopChecked[t.dataset.key]; save(); render(); toast('「今回は買わない」にしました（下の欄から戻せます）'); break; }
     case 'sunskip': delete state.shopSkip[t.dataset.key]; save(); render(); break;
