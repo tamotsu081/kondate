@@ -1086,7 +1086,7 @@ function openPantryDetail(p){
     return `${mhead(p.name)}<div class="mbody"><div class="kv">
       <label>量の管理</label><div class="seg" data-f="mode">${[['qty','数で'],['presence','ある/ない'],['level','残量']].map(([k,l]) => `<button data-v="${k}" class="${p.mode===k?'on':''}">${l}</button>`).join('')}</div>
       <label>期限</label><div class="swrow"><input type="date" data-f="exp" value="${esc(p.exp || '')}"><button class="small" data-f="expauto">目安</button><button class="small" data-f="expclear">なし</button></div>
-      <label>保管場所</label><div><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div><div class="hint" style="margin-top:4px">冷凍にすると期限の目安を約1か月に延ばし、冷凍から戻すと冷凍したときの残り日数に戻します</div></div>
+      <label>保管場所</label><div><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div><div class="hint" style="margin-top:4px">冷凍にすると期限の目安を${FREEZE_DAYS}日（3週間）延ばし、冷凍から戻すと冷凍したときの残り日数に戻します</div></div>
       <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>いつも家に置いておく（少なくなったら買い出しリストへ）</label>
       ${p.staple ? `<label>知らせる時</label><div style="font-size:14px">${alertLineHtml(p, 'data-f="min"')}</div>` : ''}
       <label>買うときの量</label><div><button class="amt small" data-f="usual">${esc(usualLabel(p.name))}</button><br><span class="hint">買い出しリストに、この量で出ます（例：卵は1パック）</span></div>
@@ -1113,10 +1113,10 @@ function openPantryDetail(p){
     else if (f === 'place' && v) {
       const was = p.place; p.place = v;
       if (v === '冷凍' && was !== '冷凍') {
-        /* 冷凍した時点の期限を覚えておき、期限を約1か月に延ばす */
+        /* 冷凍した時点の期限を覚えておき、冷蔵での期限から21日延ばす（期限がなければ今日から） */
         p.expBeforeFreeze = p.exp || ''; p.frozenAt = todayStr();
-        const ext = ymd(addDays(today0(), FREEZE_DAYS));
-        if (!p.exp || p.exp < ext) { p.exp = ext; toast(`冷凍にしたので、期限の目安を約1か月後（${md(parseYmd(ext))}）にしました`); }
+        const ext = ymd(addDays(p.exp ? parseYmd(p.exp) : today0(), FREEZE_DAYS));
+        p.exp = ext; toast(`冷凍にしたので、期限の目安を${FREEZE_DAYS}日延ばして${md(parseYmd(ext))}にしました`);
       } else if (was === '冷凍' && v !== '冷凍') {
         /* 冷凍から戻したら、冷凍している間は期限が止まっていたとして残り日数を戻す */
         let left;
