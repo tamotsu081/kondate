@@ -246,7 +246,7 @@ function getRecipe(name){
   const lib = state.library[name], pre = PRESETS[name];
   if (!lib && !pre) return null;
   const m = meta(name);
-  return { name, items: (lib || pre).items, memo: lib?.memo || '', count: lib?.count || 0,
+  return { name, items: (lib || pre).items, memo: lib?.memo || '', count: lib?.count || 0, servings: lib ? (lib.servings || null) : 2,
            type: m.type || pre?.type || '主菜', tags: m.tags || pre?.tags || [], fav: !!m.fav,
            isPreset: !lib && !!pre, hasPreset: !!pre, edited: !!lib && !!pre };
 }
@@ -617,7 +617,7 @@ function mealCard(m, soonSet){
   const miss = (m.done || m.kind !== 'cook') ? [] : m.items.filter(it => !pantryHas(it.name));
   const url = urlsIn(m.memo)[0];
   return `<div class="meal ${m.done?'done':''} ${isMoving?'moving':''}" data-act="edit" data-id="${m.id}" data-meal="${m.id}">
-    <div class="mtop"><span class="slot s-${m.slot}">${m.slot}</span><span class="mname">${esc(m.name || (m.kind==='eatout' ? '外食' : m.kind==='skip' ? '作らない' : '(名前なし)'))}</span>
+    <div class="mtop"><span class="slot s-${m.slot}">${m.slot}</span><span class="mname">${esc(m.name || (m.kind==='eatout' ? '外食' : m.kind==='skip' ? '作らない' : '(名前なし)'))}</span>${m.kind === 'cook' && m.servings ? `<span class="kind">${m.servings}人前</span>` : ''}
       ${kindTxt ? `<span class="kind">${kindTxt}</span>` : ''}
       ${url ? `<a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener" data-stop="1">🔗</a>` : ''}
       ${m.kind === 'cook' ? `<button class="donebtn" data-act="done" data-id="${m.id}" aria-label="作った">✓</button>` : ''}</div>
@@ -786,6 +786,7 @@ function openEditor(meal, opt={}){
         <div class="quick edQuick"></div>
         <div class="suggest edCombo"></div>
         <div class="lbl">材料 <span class="hint">名前を打つか空欄をタップ → 量をタップ</span></div>
+        <div class="servings"><button class="svMinus" aria-label="人数を減らす">◀</button><b class="svNum"></b><button class="svPlus" aria-label="人数を増やす">▶</button><span class="hint">変えると材料の量も増減します</span></div>
         <div class="inl" style="margin:0 0 8px"><button class="small edImgRec">📷 画像から読み込む</button><button class="small edSearch">🔍 探す・URLから</button></div>
         <div class="edRows"></div>
         <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button><button class="small edSub">🤖 材料の代わりを聞く</button></div>
@@ -805,7 +806,25 @@ function openEditor(meal, opt={}){
   const root = M.el;
   const dateIn = $('.edDate', root), nameIn = $('.edName', root), memoIn = $('.edMemo', root), quickEl = $('.edQuick', root), comboEl = $('.edCombo', root);
   dateIn.value = ed.date; nameIn.value = ed.name; memoIn.value = ed.memo || '';
-  const rows = ingredientRows($('.edRows', root), () => ed.items, () => renderQuick());
+  /* 何人前：最初の量を基準にして増減する（量を手で直したら、それが新しい基準） */
+  if (!ed.servings) ed.servings = state.people || 2;
+  let svBase = null;
+  const drawSv = () => { $('.svNum', root).textContent = `${ed.servings}人前`; };
+  const rows = ingredientRows($('.edRows', root), () => ed.items, () => { svBase = null; renderQuick(); });
+  const changeSv = d => {
+    const n = Math.min(20, Math.max(1, ed.servings + d)); if (n === ed.servings) return;
+    if (!svBase) svBase = { s: ed.servings, items: clone(ed.items) };
+    ed.servings = n;
+    const f = n / svBase.s;
+    ed.items = svBase.items.map(it => {
+      if (it.qty == null || !it.unit || unitKind(it.unit) === 'free' || f === 1) return { ...it };
+      return { ...it, qty: roundQty(it.qty * f, it.unit) };
+    });
+    rows.render(); drawSv();
+  };
+  $('.svMinus', root).addEventListener('click', () => changeSv(-1));
+  $('.svPlus', root).addEventListener('click', () => changeSv(1));
+  drawSv();
 
   function renderSeg(){
     $$('.edSlot button', root).forEach(b => b.classList.toggle('on', b.dataset.slot === ed.slot));
@@ -854,6 +873,7 @@ function openEditor(meal, opt={}){
   });
   function applyAi(r){
     ed.name = r.name; nameIn.value = r.name; ed.kind = 'cook'; renderSeg();
+    if (!ed.items.some(i => i.name.trim())) { ed.servings = r.servings || state.people || 2; svBase = null; drawSv(); }
     ed.items = ed.items.filter(i => i.name.trim()).concat(clone(r.items));
     if (!memoIn.value.trim() && r.memo) memoIn.value = r.memo;
     if (r.type) state.recipeMeta[r.name] = { ...(state.recipeMeta[r.name] || {}), type: r.type, ...(state.recipeMeta[r.name]?.tags ? {} : { tags:['AI'] }) };
@@ -865,7 +885,7 @@ function openEditor(meal, opt={}){
     ed.name = name; nameIn.value = name; ed.kind = 'cook'; renderSeg();
     const filled = ed.items.filter(i => i.name.trim());
     const add = scaledItems(r);
-    if (!filled.length) ed.items = add;
+    if (!filled.length) { ed.items = add; ed.servings = r.isPreset ? (state.people || 2) : (r.servings || state.people || 2); svBase = null; drawSv(); }
     else { for (const it of add) if (!filled.some(f => f.name === it.name)) filled.push(it); ed.items = filled; }
     if (!memoIn.value.trim() && r.memo) memoIn.value = r.memo;
     rows.render(); renderQuick(); renderLinks();
@@ -902,8 +922,8 @@ function openEditor(meal, opt={}){
         const prev = state.library[ed.name];
         const pre = PRESETS[ed.name];
         const sameAsPreset = pre && !prev && JSON.stringify(cleanItems(scaledItems(getRecipe(ed.name)))) === JSON.stringify(ed.items) && !ed.memo;
-        if (!sameAsPreset) state.library[ed.name] = { items: clone(ed.items), memo: ed.memo, count: (prev?.count || 0) + (isNew ? 1 : 0) || 1 };
-        else if (isNew) { state.library[ed.name] = { items: clone(pre.items), memo:'', count:1 }; }
+        if (!sameAsPreset) state.library[ed.name] = { items: clone(ed.items), memo: ed.memo, servings: ed.servings, count: (prev?.count || 0) + (isNew ? 1 : 0) || 1 };
+        else if (isNew) { state.library[ed.name] = { items: clone(pre.items), memo:'', servings: 2, count:1 }; }
       }
     }
     const idx = state.meals.findIndex(m => m.id === ed.id);

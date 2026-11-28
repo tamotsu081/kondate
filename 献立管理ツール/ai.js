@@ -212,7 +212,7 @@ async function aiRecipeFromName(name){
     schema: S_RECIPE, temperature: 0.4
   }));
   if (!r) return null;
-  return { name: name, type: RECIPE_TYPES.includes(r.type) ? r.type : '主菜', items: normItems(r.items), memo: stepsToMemo(r.steps) };
+  return { name: name, type: RECIPE_TYPES.includes(r.type) ? r.type : '主菜', items: normItems(r.items), memo: stepsToMemo(r.steps), servings: state.people };
 }
 
 /* =========================================================
@@ -547,7 +547,7 @@ function showRecipeImport(rec, ctx, onUse){
   const root = M.el, list = $('.riList', root);
   const redraw = () => { list.innerHTML = draw(); };
   const name = () => $('.riName', root).value.trim() || rec.name || 'レシピ';
-  const recipe = () => ({ name: name(), type: rec.type, items: finalItems(), memo: rec.memo });
+  const recipe = () => ({ name: name(), type: rec.type, items: finalItems(), memo: rec.memo, servings: (scale && rec.servings) ? state.people : (rec.servings || state.people) });
   const sc = $('.riScale', root); if (sc) sc.addEventListener('change', () => { scale = sc.checked; redraw(); });
   root.addEventListener('change', e => { const c = e.target.closest('[data-on]'); if (c) rows[+c.dataset.on].on = c.checked; });
   root.addEventListener('input', e => { const n = e.target.closest('[data-nm]'); if (n) rows[+n.dataset.nm].name = n.value; });
