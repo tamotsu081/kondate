@@ -490,7 +490,7 @@ function extraSettingsHtml(){
     <textarea class="xsLike" rows="2" placeholder="好きな物・好み（例：和食が好き、辛い物は控えめ）" style="margin-top:6px">${esc(famVal('like'))}</textarea>
     <div class="swrow" style="margin-top:6px"><span class="hint">1週間の食費の予算</span><input type="number" inputmode="numeric" class="xsBudget" value="${esc(famVal('budget'))}" placeholder="例：10000" style="width:8em"><span>円</span></div>
     <div class="inl"><button class="small primary xsFamSave">💾 好みを保存</button><span class="hint xsFamState"></span></div>
-    ${(f.avoid && f.avoid.ings && f.avoid.ings.length) ? `<div class="hint" style="margin-top:4px">避ける食材：${esc(f.avoid.ings.join('・'))}</div>` : ''}
+    ${(familyAvoid() && f.avoid.ings.length) ? `<div class="hint" style="margin-top:4px">避ける食材：${esc(f.avoid.ings.join('・'))}${f.avoid.local ? '（アプリ内の判断。保存を押すとGeminiでも確かめます）' : '（Geminiで確認済み）'}</div>` : ''}
     <div class="lbl">食材の設定</div>
     <div class="inl"><button class="small xsStaples">⭐ 常備品の管理</button><button class="small xsPacks">📦 入り数の一覧</button></div>`;
 }
@@ -501,7 +501,7 @@ const famVal = k => (famDraft || famSaved())[k];
 const famDirty = () => { if (!famDraft) return false; const s = famSaved(); return ['dislike','like','budget'].some(k => famDraft[k].trim() !== s[k]); };
 async function saveFamily(){
   const d = famDraft || famSaved(), f = (state.family ||= {});
-  const changed = d.dislike.trim() !== (f.dislike || '');
+  const changed = d.dislike.trim() !== (f.dislike || '') || !f.avoid || f.avoid.local || f.avoid.text !== (f.dislike || '');
   f.dislike = d.dislike.trim(); f.like = d.like.trim();
   const b = parseInt(d.budget, 10); f.budget = b > 0 ? b : null;
   famDraft = null; save();
@@ -521,7 +521,7 @@ function localAvoidIngs(text){
 async function updateFamilyAvoid(){
   const f = (state.family ||= {}), text = f.dislike || '';
   if (!text) { f.avoid = null; save(); return; }
-  const ings = new Set(localAvoidIngs(text)), recipes = {};
+  const ings = new Set(localAvoidIngs(text)), recipes = {}; let local = true;
   if (hasAI()) {
     const rs = sortedRecipes(true);
     const r = await aiRun('家族の苦手・アレルギーに合わせてレシピを確認しています', () => callGemini({
@@ -536,20 +536,28 @@ ${rs.map(x => `・${x.name}：${x.items.map(i => i.name).join('、')}`).join('\n
       temperature: 0.1
     }));
     if (r) {
+      local = false;
       (r.avoidIngredients || []).forEach(n => { const c = canonName(n); if (c) ings.add(c); });
       const names = new Set(rs.map(x => x.name));
       (r.excludeRecipes || []).forEach(x => { if (names.has(x.name)) recipes[x.name] = x.reason || '苦手・アレルギー'; });
     }
   }
-  f.avoid = { ings: [...ings], recipes, text, at: new Date().toISOString() };
+  f.avoid = { ings: [...ings], recipes, text, at: new Date().toISOString(), local };
   save();
   const n = sortedRecipes(true).filter(r => familyAvoidOf(r).length).length;
   toast(n ? `苦手・アレルギーに当てはまる${n}品をレシピや提案から外しました` : '当てはまる料理はありませんでした');
 }
 /* 料理が家族の苦手・アレルギーに当てはまる理由（なければ空） */
-const familyAvoidIngs = () => new Set(((state.family || {}).avoid || {}).ings || []);
+/* 保存済みの苦手・アレルギーに判断がまだない（前の版で入れた等）ときは、アプリ内の判断ですぐ作る */
+function familyAvoid(){
+  const f = state.family; if (!f) return null;
+  if (!f.dislike) return null;
+  if (!f.avoid || f.avoid.text !== f.dislike) { f.avoid = { ings: localAvoidIngs(f.dislike), recipes: {}, text: f.dislike, at: new Date().toISOString(), local: true }; save(); }
+  return f.avoid;
+}
+const familyAvoidIngs = () => new Set((familyAvoid() || {}).ings || []);
 function familyAvoidOf(r){
-  const av = (state.family || {}).avoid; if (!av || !r) return [];
+  const av = familyAvoid(); if (!av || !r) return [];
   const set = new Set(av.ings || []), out = new Set();
   for (const it of r.items || []) if (set.has(it.name)) out.add(it.name);
   const ln = loose(r.name);
