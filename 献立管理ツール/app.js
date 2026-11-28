@@ -1191,7 +1191,20 @@ function computeShop(){
     .map(p => ({ key:'o:' + p.id, name:p.name, unit:p.unit, p }));
   /* 買い物の履歴から「そろそろ買う時期」の物 */
   low.push(...freqSuggestions(new Set([...buyNames, ...low.map(x => x.name), ...check.map(x => x.name), ...state.extras.map(x => x.name)])));
-  const extras = state.extras.map(x => ({ ...x, key:'e:' + x.id }));
+  /* 手入力した物と献立の材料が同じ食材なら、1行にまとめて量を足す（単位が足せない組み合わせは別のまま） */
+  const mergedIds = new Set();
+  for (const x of state.extras) {
+    const b = buy.find(b => b.name === canonName(x.name)); if (!b) continue;
+    const xi = toInner({ qty: x.qty ?? null, unit: x.unit || defUnit(x.name), per: x.per, perUnit: x.perUnit });
+    const take = () => { (b.mergedExtras ||= []).push(x.id); (b.mergedTxt ||= []).push(x.qty != null && x.unit ? amtLabel(x.qty, x.unit, x.per, x.perUnit) : '量なし'); mergedIds.add(x.id); };
+    if (xi.qty == null) { take(); continue; }
+    if (b.amount == null) {
+      if (b.refill || unitKind(b.unit) === 'free' || b.unit === xi.unit) { b.amount = xi.qty; b.unit = xi.unit; b.refill = false; take(); }
+      continue;
+    }
+    if (b.unit === xi.unit) { b.amount = r3(b.amount + xi.qty); take(); }
+  }
+  const extras = state.extras.filter(x => !mergedIds.has(x.id)).map(x => ({ ...x, key:'e:' + x.id }));
   /* 手で変えた量・「今回は買わない」を反映 */
   const A = state.shopAmt || {}, K = state.shopSkip || {};
   const over = x => {
@@ -1265,7 +1278,7 @@ function renderShop(sh){
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
     if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + (b.p ? `　在庫 ${fmtPantry(b.p)}` : '') + (b.freq ? `　いつも約${b.freq.avg}日ごと` : '') + (est != null ? `　約${yen(est)}` : ''));
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.usual && !b.edited ? '　（買うときの量）' : '') + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.mergedTxt ? `　＋手入力分（${b.mergedTxt.join('・')}）を合算` : '') + (b.usual && !b.edited ? '　（買うときの量）' : '') + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
   const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit, c.per, c.perUnit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
   const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, (o.edited || o.usual) ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量',
@@ -1416,6 +1429,8 @@ function openApply(){
       else if (r.kind === 'extra') { if (getIng(r.name)) addP(); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
       bumpUsage(r.name);
     }
+    /* 献立の材料に合算した手入力分は、チェックした物と一緒に片付ける */
+    { const done = new Set(sh.buy.filter(b => C[b.key] && b.mergedExtras).flatMap(b => b.mergedExtras)); state.extras = state.extras.filter(x => !done.has(x.id)); }
     /* 「チェックだけ」の物：献立以外で買う物はリストから消し、献立の材料はチェックを残す（買った印） */
     for (const x of onlyCheck) if (x.key.startsWith('e:')) state.extras = state.extras.filter(e => 'e:' + e.id !== x.key);
     const keep = {};
@@ -1739,6 +1754,7 @@ document.addEventListener('click', e => {
     }
     case 'sdel': {
       const k = t.dataset.key, nm = t.dataset.name || '', snap = snapState();
+      { const b0 = computeShop().buy.find(x => x.key === k); if (b0 && b0.mergedExtras) state.extras = state.extras.filter(x => !b0.mergedExtras.includes(x.id)); }
       if (k.startsWith('o:') || k.startsWith('h:')) (state.lowDismiss ||= {})[k] = todayStr();
       else (state.shopDismiss ||= {})[k] = todayStr();
       delete state.shopChecked[k]; if (state.shopAmt) delete state.shopAmt[k]; if (state.shopSkip) delete state.shopSkip[k];
