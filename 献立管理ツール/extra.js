@@ -205,7 +205,8 @@ function renderStart(){
     ${card('shop', '🛒', '買い出し', remain ? `買う物 ${remain}品` : '買う物はありません')}
     ${card('recipe', '📖', 'レシピ', `${rs.length}品`)}
     <div class="hint" style="text-align:center;margin-top:14px">この画面は ⚙ 設定の「スタート画面」で表示しないようにできます</div>
-  </div>`;
+  </div>
+  <div class="startver">ver.${esc(APP_VERSION)}</div>`;
 }
 
 /* ---------- 作った記録の確認（日付が過ぎた献立） ---------- */

@@ -353,3 +353,6 @@ input[type=date]::-webkit-date-and-time-value{text-align:left}
 .swrow input[type=date]{flex:1 1 auto;width:auto}
 .modal,.mbody{overflow-x:hidden}
 html,body{overflow-x:hidden}
+
+/* スタート画面の右下の版の番号 */
+.startver{position:fixed;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));font-size:11px;color:var(--sub);pointer-events:none}
