@@ -50,7 +50,7 @@ function fmtAmount(q, u){
   return PREFIX_UNITS.includes(u) ? u + fmtQty(q) : fmtQty(q) + u;
 }
 /* 1袋(6個) のような「入り数」 */
-const PACK_UNITS = ['袋','パック','箱','缶'];
+const PACK_UNITS = ['袋','パック','箱','缶','束','房'];
 const INNER_UNITS = ['個','本','枚','切れ','玉','g','ml'];
 const PER_CHIPS = [2,3,4,5,6,8,10,12,15,20];
 function fmtPack(q, u, per, pu){ const b = fmtAmount(q, u); return (per && pu && q != null && PACK_UNITS.includes(u)) ? `${b}(${fmtAmount(r3(q * per), pu)})` : b; }
@@ -673,9 +673,10 @@ function renderPlan(){
     </div>`;
   }
   $('#main').innerHTML = top + `
-    ${plan.past ? '' : `<button class="morebtn" data-act="ppast">▲ 過去の日を表示${pastDates.length ? `（${pastDates.length}日分の献立あり）` : ''}</button>`}
+    ${plan.past ? '<button class="morebtn" data-act="pnopast">▼ 過去の日を隠す</button>' : `<button class="morebtn" data-act="ppast">▲ 過去の日を表示${pastDates.length ? `（${pastDates.length}日分の献立あり）` : ''}</button>`}
     <div class="days">${html}</div>
     <button class="morebtn" data-act="pmore">▼ さらに先の日を表示</button>
+    ${plan.ahead > 14 ? '<button class="morebtn" data-act="pless">▲ 先の日を隠す（2週間分に戻す）</button>' : ''}
     <div class="legend">材料の色：<span class="chip have">緑</span>在庫あり <span class="chip soon">赤</span>期限が近い <span class="chip">灰</span>在庫なし<br>✓ で「作った」／料理を長押しで別の日へ移動</div>`;
 }
 function renderMonth(byDate, today){
@@ -787,7 +788,7 @@ function openEditor(meal, opt={}){
         <div class="lbl">材料 <span class="hint">名前を打つか空欄をタップ → 量をタップ</span></div>
         <div class="inl" style="margin:0 0 8px"><button class="small edImgRec">📷 画像から読み込む</button><button class="small edSearch">🔍 探す・URLから</button></div>
         <div class="edRows"></div>
-        <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button><button class="small edSub">🤖 材料の代わりを聞く</button><button class="small edCook">👩‍🍳 調理モード</button></div>
+        <div class="inl"><button class="small edImpBtn">📋 文章から取り込み</button><button class="small edSub">🤖 材料の代わりを聞く</button></div>
         <div class="box2 edImp" hidden>
           <div class="hint" style="margin-bottom:6px">${IMPORT_HINT}</div>
           <textarea class="edImpTxt" rows="5" placeholder="玉ねぎ　1/2個&#10;豚バラ肉　200g&#10;醤油　大さじ2&#10;塩　少々"></textarea>
@@ -797,6 +798,7 @@ function openEditor(meal, opt={}){
       <label class="lbl">メモ（作り方・レシピのURLなど）</label>
       <textarea class="edMemo" rows="3"></textarea>
       <div class="memo-links edLinks"></div>
+      <div class="inl"><button class="small edCookMode">👩‍🍳 調理モードで作り方を見る</button></div>
       ${isNew ? '' : `<div class="inl" style="margin-top:14px"><button class="small edCopy">📋 別の日にコピー</button><button class="small edMove">📅 日付・食事を変更</button>${ed.kind === 'cook' ? '<button class="small edLeft">♻ 残り物を別の日に</button>' : ''}</div>`}
     </div>
     <div class="mfoot">${isNew ? '' : '<button class="danger edDel">削除</button>'}<span class="sp"></span><button data-close>キャンセル</button><button class="primary edSave">保存</button></div>`, { backdrop:false });
@@ -947,7 +949,7 @@ function openEditor(meal, opt={}){
     const miss = items.filter(it => !covered(it.name)).map(it => it.name);
     openChat(`「${nm}」を作りたいです。材料は ${items.map(it => it.name + (it.qty != null ? ' ' + amtLabel(it.qty, it.unit) : '')).join('、')} です。${miss.length ? `このうち家にないのは ${miss.join('、')} です。` : ''}足りない材料や、手に入りにくい材料の代わりに使える物を、在庫も見ながら教えてください。`);
   });
-  $('.edCook', root).addEventListener('click', () => openCookMode({ name: nameIn.value.trim(), items: cleanItems(ed.items), memo: memoIn.value }));
+  $('.edCookMode', root).addEventListener('click', () => openCookMode({ name: nameIn.value.trim(), items: cleanItems(ed.items), memo: memoIn.value }));
   if (opt.ai) applyAi(opt.ai);
   else if (opt.recipe) applyRecipe(opt.recipe);
   else if (isNew) setTimeout(() => nameIn.focus(), 60);
@@ -1064,7 +1066,7 @@ function openPantryDetail(p){
     return `${mhead(p.name)}<div class="mbody"><div class="kv">
       <label>量の管理</label><div class="seg" data-f="mode">${[['qty','数で'],['presence','ある/ない'],['level','残量']].map(([k,l]) => `<button data-v="${k}" class="${p.mode===k?'on':''}">${l}</button>`).join('')}</div>
       <label>期限</label><div class="swrow"><input type="date" data-f="exp" value="${esc(p.exp || '')}"><button class="small" data-f="expauto">目安</button><button class="small" data-f="expclear">なし</button></div>
-      <label>保管場所</label><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div>
+      <label>保管場所</label><div><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div><div class="hint" style="margin-top:4px">冷凍にすると、期限の目安を約1か月に延ばします</div></div>
       <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>いつも家に置いておく（少なくなったら買い出しリストへ）</label>
       ${p.staple ? `<label>知らせる時</label><div style="font-size:14px">${alertLineHtml(p, 'data-f="min"')}</div>` : ''}
       <label>買うときの量</label><div><button class="amt small" data-f="usual">${esc(usualLabel(p.name))}</button><br><span class="hint">買い出しリストに、この量で出ます（例：卵は1パック）</span></div>
@@ -1088,7 +1090,14 @@ function openPantryDetail(p){
       else { p.qty = had ? 1 : 0; if (!p.unit || unitKind(p.unit) === 'free') p.unit = defUnit(p.name) === '少々' ? '個' : defUnit(p.name); }
       redraw();
     }
-    else if (f === 'place' && v) { p.place = v; redraw(); }
+    else if (f === 'place' && v) {
+      const was = p.place; p.place = v;
+      if (v === '冷凍' && was !== '冷凍') {
+        const ext = ymd(addDays(today0(), FREEZE_DAYS));
+        if (!p.exp || p.exp < ext) { p.exp = ext; toast(`冷凍にしたので、期限の目安を約1か月後（${md(parseYmd(ext))}）にしました`); }
+      }
+      redraw();
+    }
     else if (f === 'cat' && v) { const ing = getIng(p.name); state.custom[p.name] = { ...(ing || { name:p.name, unit:p.unit, r:norm(p.name) }), cat:v }; redraw(); }
     else if (f === 'expauto') { p.exp = autoExp(p.name); if (!p.exp) toast('この食材の目安はありません'); redraw(); }
     else if (f === 'expclear') { p.exp = ''; redraw(); }
@@ -1185,6 +1194,12 @@ function computeShop(){
   buy.forEach(over); check.forEach(over); low.forEach(over);
   /* ×で削除した物：献立の材料は今回の買い物の間だけ、補充の候補は在庫が戻るまで出さない */
   const DM = state.shopDismiss || {}, LD = state.lowDismiss || {};
+  let dmChanged = false;
+  for (const k in DM) {
+    const old = typeof DM[k] === 'string' && daysBetween(DM[k], todayStr()) > 14;
+    if (old || ![...buy, ...check].some(x => x.key === k)) { delete DM[k]; dmChanged = true; }
+  }
+  if (dmChanged) { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {} }
   let ldChanged = false;
   for (const k in LD) if (!low.some(x => x.key === k)) { delete LD[k]; ldChanged = true; }
   if (ldChanged) { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {} }
@@ -1387,7 +1402,7 @@ function openApply(){
     for (const x of onlyCheck) if (!x.key.startsWith('e:')) keep[x.key] = true;
     const keepAmt = {};
     for (const k in keep) if (state.shopAmt[k]) keepAmt[k] = state.shopAmt[k];
-    state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {}; state.shopDismiss = {};
+    state.shopChecked = keep; state.shopAmt = keepAmt; state.shopSkip = {};
     const keepNS = {}; for (const k in keep) if (state.shopNoStock[k] != null) keepNS[k] = state.shopNoStock[k];
     state.shopNoStock = keepNS;
     save(); M.close(); render(); showUndo(rows.length ? `${rows.length}品を在庫に反映しました` : '買い物を終えました', snap);
@@ -1653,6 +1668,8 @@ document.addEventListener('click', e => {
     case 'pview': state.planView = t.dataset.v; save(); render(); break;
     case 'ppast': plan.past = 14; render(); break;
     case 'pmore': plan.ahead += 14; render(); break;
+    case 'pnopast': plan.past = 0; render(); scrollTo(0, 0); break;
+    case 'pless': plan.ahead = 14; render(); break;
     case 'mprev': case 'mnext': {
       const base = plan.month || todayStr().slice(0, 7); const [y, m] = base.split('-').map(Number);
       plan.month = ymd(new Date(y, m - 1 + (a === 'mnext' ? 1 : -1), 1)).slice(0, 7); render(); break;
@@ -1703,7 +1720,7 @@ document.addEventListener('click', e => {
     case 'sdel': {
       const k = t.dataset.key, nm = t.dataset.name || '', snap = snapState();
       if (k.startsWith('o:') || k.startsWith('h:')) (state.lowDismiss ||= {})[k] = todayStr();
-      else (state.shopDismiss ||= {})[k] = true;
+      else (state.shopDismiss ||= {})[k] = todayStr();
       delete state.shopChecked[k]; if (state.shopAmt) delete state.shopAmt[k]; if (state.shopSkip) delete state.shopSkip[k];
       save(); render(); showUndo(`${nm} をリストから削除しました`, snap); break;
     }

@@ -281,10 +281,14 @@ function saveAiRecipe(r){
    ========================================================= */
 function openAiWeek(){
   if (!hasAI()) { aiNeedKey(); return; }
-  const opt = { start: ymd(addDays(today0(), 1)), days: 7, slots: ['夜'], side: true, usePantry: true };
+  const opt = { start: ymd(addDays(today0(), 1)), end: ymd(addDays(today0(), 7)), slots: ['夜'], side: true, usePantry: true, offDays: [] };
   const M = openModal(`${mhead('🤖 献立を自動で作る')}<div class="mbody">
       <div class="row2"><div><label class="lbl" style="margin-top:4px">開始日</label><input type="date" class="awStart" value="${opt.start}"></div>
-        <div><div class="lbl" style="margin-top:4px">日数</div><div class="seg awDays">${[3,5,7].map(n => `<button data-n="${n}" class="${n===opt.days?'on':''}">${n}日</button>`).join('')}</div></div></div>
+        <div><label class="lbl" style="margin-top:4px">終了日</label><input type="date" class="awEnd" value="${opt.end}"></div></div>
+      <div class="tabs2" style="margin-top:8px">${[1,2,3,4,5,6,7,10,14].map(n => `<button data-n="${n}">${n}日分</button>`).join('')}</div>
+      <div class="hint awSpan"></div>
+      <div class="lbl">作らない曜日（外食・給食など）</div>
+      <div class="seg awOff">${['日','月','火','水','木','金','土'].map(w => `<button data-o="${w}">${w}</button>`).join('')}</div>
       <div class="lbl">作る食事</div><div class="seg awSlots">${['朝','昼','夜'].map(s => `<button data-s="${s}" class="${opt.slots.includes(s)?'on':''}">${s}</button>`).join('')}</div>
       <label class="swrow" style="margin-top:12px"><input type="checkbox" class="awSide" checked>夜は主菜に副菜か汁物を1品付ける</label>
       <label class="swrow" style="margin-top:8px"><input type="checkbox" class="awPantry" checked>在庫（特に期限が近い物）を優先して使う</label>
@@ -296,19 +300,26 @@ function openAiWeek(){
       <div class="hint" style="margin-top:8px">すでに献立が入っている日・食事はそのままにして、空いている所だけ作ります。</div>
     </div><div class="mfoot"><span class="sp"></span><button data-close>閉じる</button><button class="primary awGo">作ってもらう</button></div>`);
   const root = M.el;
-  $('.awDays', root).addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; opt.days = +b.dataset.n; $$('.awDays button', root).forEach(x => x.classList.toggle('on', x === b)); });
+  const span = () => { const a = $('.awStart', root).value, b = $('.awEnd', root).value; const n = a && b ? daysBetween(a, b) + 1 : 0; $('.awSpan', root).textContent = n > 0 ? `${md(parseYmd(a))}〜${md(parseYmd(b))}の${n}日間` : '終了日は開始日より後にしてください'; return n; };
+  $('.awStart', root).addEventListener('change', span); $('.awEnd', root).addEventListener('change', span); span();
+  root.querySelector('.tabs2').addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; const a = $('.awStart', root).value || opt.start; $('.awEnd', root).value = ymd(addDays(parseYmd(a), +b.dataset.n - 1)); span(); });
+  $('.awOff', root).addEventListener('click', e => { const b = e.target.closest('[data-o]'); if (!b) return; const w = b.dataset.o; opt.offDays = opt.offDays.includes(w) ? opt.offDays.filter(x => x !== w) : [...opt.offDays, w]; b.classList.toggle('on', opt.offDays.includes(w)); });
   let batchDay = 'なし';
   $('.awBatch', root).addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; batchDay = b.dataset.w; $$('.awBatch button', root).forEach(x => x.classList.toggle('on', x === b)); });
   $('.awSlots', root).addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; const s = b.dataset.s; opt.slots = opt.slots.includes(s) ? opt.slots.filter(x => x !== s) : [...opt.slots, s]; b.classList.toggle('on', opt.slots.includes(s)); });
   $('.awGo', root).addEventListener('click', async () => {
     if (!opt.slots.length) { toast('作る食事を選んでください'); return; }
-    opt.start = $('.awStart', root).value || opt.start; opt.side = $('.awSide', root).checked; opt.usePantry = $('.awPantry', root).checked;
+    opt.start = $('.awStart', root).value || opt.start; opt.end = $('.awEnd', root).value || opt.end;
+    const days = daysBetween(opt.start, opt.end) + 1;
+    if (days < 1) { toast('終了日は開始日より後にしてください'); return; }
+    if (days > 31) { toast('一度に作れるのは31日分までです'); return; }
+    opt.side = $('.awSide', root).checked; opt.usePantry = $('.awPantry', root).checked;
     const req = $('.awReq', root).value.trim();
     const useBudget = !!($('.awBudget', root) && $('.awBudget', root).checked);
     const priceList = Object.entries(state.prices || {}).filter(([n, p]) => p && p.price).slice(0, 60).map(([n, p]) => `${n} ${fmtAmount(p.qty, p.unit)}=${p.price}円`).join('、');
     const filled = new Set(state.meals.map(m => m.date + '|' + m.slot));
     const targets = [];
-    for (let i = 0; i < opt.days; i++) { const d = addDays(parseYmd(opt.start), i), ds = ymd(d); for (const s of ['朝','昼','夜']) if (opt.slots.includes(s) && !filled.has(ds + '|' + s)) targets.push({ ds, s, label: `${ds}（${WD[d.getDay()]}）${s}` }); }
+    for (let i = 0; i < days; i++) { const d = addDays(parseYmd(opt.start), i), ds = ymd(d); if (opt.offDays.includes(WD[d.getDay()])) continue; for (const s of ['朝','昼','夜']) if (opt.slots.includes(s) && !filled.has(ds + '|' + s)) targets.push({ ds, s, label: `${ds}（${WD[d.getDay()]}）${s}` }); }
     if (!targets.length) { toast('選んだ期間はすでに献立が入っています'); return; }
     M.close();
     const r = await aiRun(`${targets.length}食分の献立を考えています`, () => callGemini({

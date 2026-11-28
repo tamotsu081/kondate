@@ -36,10 +36,11 @@ function openPackList(){
   const draw = () => {
     const names = [...new Set([...Object.keys(DEFAULT_PACKS), ...Object.keys(state.packs || {})])].filter(n => packOf(n)).sort((a,b) => a.localeCompare(b, 'ja'));
     return `${mhead('入り数の一覧')}<div class="mbody">
-      <div class="hint">1パック・1袋に何個入っているかの設定です。買い出しリストで「1パック(10個)」のように表示するのに使います。</div>
-      <div class="liblist" style="margin-top:8px;max-height:none">${names.map(n => { const pk = packOf(n); return `<div class="libitem"><span>${esc(n)}</span><button class="amt small" data-pe="${esc(n)}">1${esc(pk.unit)}=${esc(fmtAmount(pk.n, pk.inner))}</button><button class="idel" data-pd="${esc(n)}" aria-label="削除">×</button></div>`; }).join('') || '<div class="libitem"><span class="hint">まだありません</span></div>'}</div>
+      <div class="hint">1パック・1袋・1束に何個入っているかの設定です。買い出しリストで「1パック(10個)」「1束(2本)」のように表示するのに使います。</div>
       <div class="lbl">入り数を追加</div>
-      <div class="inl"><input class="pkName" placeholder="食材名（例：ヨーグルト）" style="flex:1"><button class="small primary pkAdd">設定する</button></div>
+      <div class="inl"><input class="pkName" placeholder="食材名（例：長ねぎ、ヨーグルト）" style="flex:1"><button class="small primary pkAdd">設定する</button></div>
+      <div class="lbl">設定済み</div>
+      <div class="liblist" style="max-height:none">${names.map(n => { const pk = packOf(n); return `<div class="libitem"><span>${esc(n)}</span><button class="amt small" data-pe="${esc(n)}">1${esc(pk.unit)}=${esc(fmtAmount(pk.n, pk.inner))}</button><button class="idel" data-pd="${esc(n)}" aria-label="削除">×</button></div>`; }).join('') || '<div class="libitem"><span class="hint">まだありません</span></div>'}</div>
     </div>`;
   };
   const M = openModal(draw(), { onClose: () => render() });
@@ -91,14 +92,15 @@ function openStaples(){
     const others = state.pantry.filter(p => !p.staple).sort((a,b) => (state.usage[b.name]||0) - (state.usage[a.name]||0)).slice(0, 16);
     return `${mhead('⭐ 常備品の管理')}<div class="mbody">
       <div class="hint">常備品は、いつも家に置いておきたい物です。残りが少なくなると、買い出しの「補充の候補」に自動で出ます。</div>
+      <div class="lbl">常備品を追加</div>
+      <div class="inl"><input class="stName" placeholder="食材名（例：卵、牛乳、醤油）" style="flex:1"><button class="small primary stAdd">追加</button></div>
+      ${others.length ? `<div class="freq">${others.map(p => `<button data-mkst="${p.id}">＋${esc(p.name)}</button>`).join('')}</div>` : ''}
+      <div class="lbl">登録済みの常備品</div>
       ${st.length ? st.map(p => `<div class="stcard">
           <div class="sthead"><b>${esc(p.name)}</b><span class="tag">今の在庫 ${esc(fmtPantry(p))}</span><span class="sp"></span><button class="idel" data-unst="${p.id}" aria-label="常備品から外す" title="常備品から外す">×</button></div>
           <div class="stline">${alertLineHtml(p, `data-min="${p.id}"`)}</div>
           <div class="stline">🛒 買うときの量：<button class="amt small" data-usual="${esc(p.name)}">${esc(usualLabel(p.name))}</button><br><span class="hint">買い出しリストに、この量で出ます（例：卵は1パック）</span></div>
         </div>`).join('') : '<div class="empty-msg" style="padding:14px">まだ常備品はありません</div>'}
-      <div class="lbl">常備品を追加</div>
-      <div class="inl"><input class="stName" placeholder="食材名（例：卵、牛乳、醤油）" style="flex:1"><button class="small primary stAdd">追加</button></div>
-      ${others.length ? `<div class="freq">${others.map(p => `<button data-mkst="${p.id}">＋${esc(p.name)}</button>`).join('')}</div>` : ''}
     </div>`;
   };
   const M = openModal(draw(), { onClose: () => render() });
