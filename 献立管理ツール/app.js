@@ -260,8 +260,8 @@ function lastMadeMap(){
   for (const x of state.meals) if (x.kind === 'cook' && x.name && x.date <= t && (!m[x.name] || m[x.name] < x.date)) m[x.name] = x.date;
   return m;
 }
-function sortedRecipes(){
-  return recipeNames().map(getRecipe).sort((a,b) => (b.fav - a.fav) || (b.count - a.count) || a.name.localeCompare(b.name, 'ja'));
+function sortedRecipes(includeAvoid){
+  return recipeNames().map(getRecipe).filter(r => includeAvoid || !familyAvoidOf(r).length).sort((a,b) => (b.fav - a.fav) || (b.count - a.count) || a.name.localeCompare(b.name, 'ja'));
 }
 /* 在庫でそろうか：足りない材料の名前 */
 function covered(name){
@@ -290,12 +290,15 @@ function openModal(html, opts={}){
   ov.className = 'ov';
   ov.innerHTML = `<div class="modal">${html}</div>`;
   document.body.appendChild(ov);
-  const close = () => { ov.remove(); acHide(); opts.onClose && opts.onClose(); };
+  const api = { el:ov, beforeClose:null };
+  /* force でなければ、beforeClose が false を返したときは閉じない（保存していない変更の確認用） */
+  const close = force => { if (force !== true && api.beforeClose && api.beforeClose() === false) return; ov.remove(); acHide(); opts.onClose && opts.onClose(); };
+  api.close = close;
   ov.addEventListener('click', e => {
     if (e.target.closest('[data-close]')) close();
     else if (e.target === ov && opts.backdrop !== false) close();
   });
-  return { el:ov, close };
+  return api;
 }
 const mhead = title => `<div class="mhead"><h2>${esc(title)}</h2><button class="x" data-close aria-label="閉じる">×</button></div>`;
 function confirmBox(msg, choices, cb, danger=false){
@@ -786,6 +789,7 @@ function openEditor(meal, opt={}){
         <div class="quick edQuick"></div>
         <div class="suggest edCombo"></div>
         <div class="lbl">材料 <span class="hint">名前を打つか空欄をタップ → 量をタップ</span></div>
+        <div class="notice warn edAvoid" hidden></div>
         <div class="servings"><button class="svMinus" aria-label="人数を減らす">◀</button><b class="svNum"></b><button class="svPlus" aria-label="人数を増やす">▶</button><span class="hint">変えると材料の量も増減します</span></div>
         <div class="inl" style="margin:0 0 8px"><button class="small edImgRec">📷 画像から読み込む</button><button class="small edSearch">🔍 探す・URLから</button></div>
         <div class="edRows"></div>
@@ -836,7 +840,13 @@ function openEditor(meal, opt={}){
   $('.edKind', root).addEventListener('click', e => { const b = e.target.closest('[data-kind]'); if (b) { ed.kind = b.dataset.kind; renderSeg(); } });
   renderSeg();
 
+  function renderAvoid(){
+    const av = familyAvoidIngs(), hit = [...new Set(ed.items.map(i => canonName(i.name)).filter(n => n && av.has(n)))];
+    const box = $('.edAvoid', root); box.hidden = !hit.length;
+    if (hit.length) box.textContent = `⚠ 家族の苦手・アレルギー：${hit.join('・')}`;
+  }
   function renderQuick(){
+    renderAvoid();
     const filled = nameIn.value.trim() || ed.items.some(i => i.name);
     if (filled) { quickEl.innerHTML = ''; renderCombo(); return; }
     comboEl.innerHTML = '';
@@ -1460,13 +1470,15 @@ function openApply(){
 const rv = { q:'', type:'すべて', tag:'' };
 function renderRecipes(){
   const lq = loose(rv.q);
-  const rs = sortedRecipes();
+  const avoidN = sortedRecipes(true).filter(r => familyAvoidOf(r).length).length;
+  const rs = sortedRecipes(!!rv.showAvoid);
   const tags = [...new Set([...TAG_PRESETS, ...rs.flatMap(r => r.tags)])];
   const list = rs.filter(r => (rv.type === 'すべて' || (rv.type === '★' ? r.fav : r.type === rv.type)) && (!rv.tag || r.tags.includes(rv.tag)))
     .map(r => { const hitIng = lq ? r.items.filter(it => loose(it.name).includes(lq) || loose(getIng(it.name)?.r || '').includes(lq)).map(it => it.name) : []; return { r, hitIng }; })
     .filter(x => !lq || loose(x.r.name).includes(lq) || x.hitIng.length);
   $('#main').innerHTML = `
     <div class="toolbar"><input id="rQ" placeholder="🔍 料理名・材料で検索（例：キャベツ）" value="${esc(rv.q)}" style="flex:1"><button class="primary" data-act="rnew">＋ 新規</button></div>
+    ${avoidN ? `<div class="notice warn">⚠ 家族の苦手・アレルギーで${avoidN}品を非表示中　<button class="small" data-act="ravoid">${rv.showAvoid ? '隠す' : '表示する'}</button></div>` : ''}
     <div class="inl" style="margin:0 0 10px"><button data-act="airecipeimg" data-ctx="recipe" style="flex:1">📷 画像から読み込む</button><button data-act="rsearch" data-ctx="recipe" style="flex:1">🔍 探す・URLから</button></div>
     <div class="tabs2">${['すべて','★', ...RECIPE_TYPES].map(t => `<button data-act="rtype" data-t="${t}" class="${rv.type===t?'on':''}">${t === '★' ? '★お気に入り' : t}</button>`).join('')}</div>
     <div class="tabs2">${tags.map(t => `<button data-act="rtag" data-t="${esc(t)}" class="${rv.tag===t?'on':''}">#${esc(t)}</button>`).join('')}</div>
@@ -1474,6 +1486,7 @@ function renderRecipes(){
       const miss = missingOf(r);
       return `<div class="rcard"><div class="rtop"><button class="star ${r.fav?'on':''}" data-act="rfav" data-n="${esc(r.name)}" aria-label="お気に入り">${r.fav ? '★' : '☆'}</button>
         <span class="rname">${esc(r.name)}</span><span class="tag">${esc(r.type)}</span></div>
+        ${familyAvoidOf(r).length ? `<div class="pmeta" style="margin-top:4px"><span class="tag ng">⚠ 苦手・アレルギー：${esc(familyAvoidOf(r).join('・'))}</span></div>` : ''}
         <div class="pmeta" style="margin-top:4px">${r.isPreset ? '<span class="tag">ひな形</span>' : r.edited ? '<span class="tag acc">ひな形を編集</span>' : ''}${r.count ? `<span class="tag">${r.count}回</span>` : ''}${r.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}<span class="tag ${miss.length ? '' : 'ok'}">${miss.length ? `在庫であと${miss.length}品` : '在庫でそろう'}</span></div>
         <div class="ritems">${r.items.map(it => hitIng.includes(it.name) ? `<mark>${esc(it.name)}</mark>` : esc(it.name)).join('・')}</div>
         <div class="racts"><button class="primary" data-act="ruse" data-n="${esc(r.name)}">献立に入れる</button><button data-act="rcook" data-n="${esc(r.name)}">👩‍🍳 調理</button><button data-act="redit" data-n="${esc(r.name)}">編集</button>
@@ -1569,9 +1582,9 @@ function openSettings(focusAi){
     <div class="ver">献立管理 ver.${APP_VERSION}　アプリ更新：${APP_UPDATED}</div>
   </div>`);
   const root = M.el;
-  const reopen = () => { M.close(); openSettings(); };
-  bindAiSettings(root, () => { M.close(); openSettings(true); });
-  bindExtraSettings(root);
+  const reopen = () => { M.close(true); openSettings(); };
+  bindAiSettings(root, () => { M.close(true); openSettings(true); });
+  bindExtraSettings(root, M);
   bindDriveSettings(root, reopen);
   if (gdSupported()) gdLoadLib();
   if (focusAi) setTimeout(() => { const a = $('.aiSet', root); if (a) a.scrollIntoView({ block:'start' }); }, 50);
@@ -1586,7 +1599,7 @@ function openSettings(focusAi){
       try {
         const data = JSON.parse(rd.result); if (!data || !Array.isArray(data.meals)) throw 0;
         confirmBox('今のデータをバックアップの内容で置き換えます。よろしいですか？', ['置き換える'], () => {
-          localStorage.setItem(LS_KEY, JSON.stringify(data)); state = load(); save(); applyTheme(); M.close(); render(); toast('読み込みました');
+          localStorage.setItem(LS_KEY, JSON.stringify(data)); state = load(); save(); applyTheme(); famDraft = null; M.close(true); render(); toast('読み込みました');
         });
       } catch(e) { toast('このファイルは読み込めませんでした'); }
     };
@@ -1605,7 +1618,7 @@ function openSettings(focusAi){
     if (u) { delete state.hiddenPresets[u.dataset.unhide]; save(); render(); reopen(); }
   });
   $('.sReset', root).addEventListener('click', () => confirmBox('献立・在庫・保存した料理など、すべてのデータを削除します。元に戻せません。', ['すべて削除'], () => {
-    const keepTheme = state.theme; state = defaultState(); state.theme = keepTheme; save(); M.close(); render(); toast('削除しました');
+    const keepTheme = state.theme; state = defaultState(); state.theme = keepTheme; save(); famDraft = null; M.close(true); render(); toast('削除しました');
   }, true));
 }
 function openHelp(){
@@ -1787,6 +1800,7 @@ document.addEventListener('click', e => {
     case 'spdel': state.spend = state.spend.filter(x => x.id !== id); state._spendOpen = true; save(); render(); break;
     /* レシピ帳 */
     case 'rtype': rv.type = t.dataset.t; render(); break;
+    case 'ravoid': rv.showAvoid = !rv.showAvoid; render(); break;
     case 'rtag': rv.tag = rv.tag === t.dataset.t ? '' : t.dataset.t; render(); break;
     case 'rnew': openRecipeEditor(null); break;
     case 'redit': openRecipeEditor(t.dataset.n); break;

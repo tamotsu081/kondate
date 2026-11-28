@@ -484,20 +484,97 @@ function extraSettingsHtml(){
   const f = state.family || {};
   return `<div class="lbl">スタート画面</div>
     <label class="swrow"><input type="checkbox" class="xsStart" ${state.startMenu !== false ? 'checked' : ''}>アプリを開いたときにスタート画面（献立・在庫・買い出し・レシピ）を表示する</label>
-    <div class="lbl">家族の好み（AIの提案・献立作成に使います）</div>
-    <textarea class="xsDislike" rows="2" placeholder="苦手な食材・アレルギー（例：セロリ、えび）">${esc(f.dislike || '')}</textarea>
-    <textarea class="xsLike" rows="2" placeholder="好きな物・好み（例：和食が好き、辛い物は控えめ）" style="margin-top:6px">${esc(f.like || '')}</textarea>
-    <div class="swrow" style="margin-top:6px"><span class="hint">1週間の食費の予算</span><input type="number" inputmode="numeric" class="xsBudget" value="${f.budget || ''}" placeholder="例：10000" style="width:8em"><span>円</span></div>
+    <div class="lbl">家族の好み <span class="hint">（保存すると、苦手・アレルギーの料理をレシピや提案から外します）</span></div>
+    <textarea class="xsDislike" rows="2" placeholder="苦手な食材・アレルギー（例：エビカニ、セロリ）">${esc(famVal('dislike'))}</textarea>
+    <textarea class="xsLike" rows="2" placeholder="好きな物・好み（例：和食が好き、辛い物は控えめ）" style="margin-top:6px">${esc(famVal('like'))}</textarea>
+    <div class="swrow" style="margin-top:6px"><span class="hint">1週間の食費の予算</span><input type="number" inputmode="numeric" class="xsBudget" value="${esc(famVal('budget'))}" placeholder="例：10000" style="width:8em"><span>円</span></div>
+    <div class="inl"><button class="small primary xsFamSave">💾 好みを保存</button><span class="hint xsFamState"></span></div>
+    ${(f.avoid && f.avoid.ings && f.avoid.ings.length) ? `<div class="hint" style="margin-top:4px">避ける食材：${esc(f.avoid.ings.join('・'))}</div>` : ''}
     <div class="lbl">食材の設定</div>
     <div class="inl"><button class="small xsStaples">⭐ 常備品の管理</button><button class="small xsPacks">📦 入り数の一覧</button></div>`;
 }
-function bindExtraSettings(root){
+/* 家族の好み：保存するまでは下書き（設定を開き直しても残る）。保存したときだけ反映 */
+let famDraft = null;
+const famSaved = () => { const f = state.family || {}; return { dislike: f.dislike || '', like: f.like || '', budget: f.budget ? String(f.budget) : '' }; };
+const famVal = k => (famDraft || famSaved())[k];
+const famDirty = () => { if (!famDraft) return false; const s = famSaved(); return ['dislike','like','budget'].some(k => famDraft[k].trim() !== s[k]); };
+async function saveFamily(){
+  const d = famDraft || famSaved(), f = (state.family ||= {});
+  const changed = d.dislike.trim() !== (f.dislike || '');
+  f.dislike = d.dislike.trim(); f.like = d.like.trim();
+  const b = parseInt(d.budget, 10); f.budget = b > 0 ? b : null;
+  famDraft = null; save();
+  if (changed) await updateFamilyAvoid();
+  render();
+  toast('家族の好みを保存しました');
+}
+/* 避ける食材・料理を決める（アプリ内の判断＋Gemini） */
+function localAvoidIngs(text){
+  const t = loose(text); if (!t) return [];
+  const out = new Set();
+  for (const it of allIngs()) { const n = loose(it.name), r = it.r || n; if ((n.length >= 2 && t.includes(n)) || (r.length >= 2 && t.includes(r))) out.add(it.name); }
+  for (const a of ALIAS) if (a.k.length >= 2 && t.includes(a.k)) a.names.forEach(n => out.add(n));
+  for (const w of String(text).split(/[、,，・\s\/／]+/)) { const c = canonName(w); if (c && getIng(c)) out.add(c); }
+  return [...out];
+}
+async function updateFamilyAvoid(){
+  const f = (state.family ||= {}), text = f.dislike || '';
+  if (!text) { f.avoid = null; save(); return; }
+  const ings = new Set(localAvoidIngs(text)), recipes = {};
+  if (hasAI()) {
+    const rs = sortedRecipes(true);
+    const r = await aiRun('家族の苦手・アレルギーに合わせてレシピを確認しています', () => callGemini({
+      parts:[{ text:
+`家族が「避けたい」と言っている食材・アレルギー：「${text}」
+1. avoidIngredients：これに当てはまる食材を、次の食材名一覧からすべて選んでください（例：「エビカニ」なら えび・カニカマ など甲殻類を含む物。「乳製品」なら牛乳・バター・チーズ類など）。一覧にない物は一般的な食材名で書いてください。
+食材名一覧：${allIngs().map(i => i.name).join('、')}
+2. excludeRecipes：次の料理のうち、避けたい食材を使う・含む可能性が高い料理を選び、reason に短い理由を書いてください（材料に書かれていなくても、料理名から明らかな物を含めます。例：エビチリ）。
+料理：
+${rs.map(x => `・${x.name}：${x.items.map(i => i.name).join('、')}`).join('\n')}` }],
+      schema: { type:'OBJECT', properties:{ avoidIngredients:{ type:'ARRAY', items:{type:'STRING'} }, excludeRecipes:{ type:'ARRAY', items:{ type:'OBJECT', properties:{ name:{type:'STRING'}, reason:{type:'STRING'} }, required:['name'] } } }, required:['avoidIngredients'] },
+      temperature: 0.1
+    }));
+    if (r) {
+      (r.avoidIngredients || []).forEach(n => { const c = canonName(n); if (c) ings.add(c); });
+      const names = new Set(rs.map(x => x.name));
+      (r.excludeRecipes || []).forEach(x => { if (names.has(x.name)) recipes[x.name] = x.reason || '苦手・アレルギー'; });
+    }
+  }
+  f.avoid = { ings: [...ings], recipes, text, at: new Date().toISOString() };
+  save();
+  const n = sortedRecipes(true).filter(r => familyAvoidOf(r).length).length;
+  toast(n ? `苦手・アレルギーに当てはまる${n}品をレシピや提案から外しました` : '当てはまる料理はありませんでした');
+}
+/* 料理が家族の苦手・アレルギーに当てはまる理由（なければ空） */
+const familyAvoidIngs = () => new Set(((state.family || {}).avoid || {}).ings || []);
+function familyAvoidOf(r){
+  const av = (state.family || {}).avoid; if (!av || !r) return [];
+  const set = new Set(av.ings || []), out = new Set();
+  for (const it of r.items || []) if (set.has(it.name)) out.add(it.name);
+  const ln = loose(r.name);
+  for (const n of set) { const k = loose(n); if (k.length >= 2 && ln.includes(k)) out.add(n); }
+  if (!out.size && av.recipes && av.recipes[r.name]) out.add(av.recipes[r.name]);
+  return [...out];
+}
+function bindExtraSettings(root, M){
   const fam = () => (state.family ||= {});
   const s = $('.xsStart', root); if (!s) return;
   s.addEventListener('change', () => { state.startMenu = s.checked; save(); toast(s.checked ? '次から開いたときにスタート画面を表示します' : 'スタート画面を表示しないようにしました'); });
-  $('.xsDislike', root).addEventListener('change', e => { fam().dislike = e.target.value.trim(); save(); });
-  $('.xsLike', root).addEventListener('change', e => { fam().like = e.target.value.trim(); save(); });
-  $('.xsBudget', root).addEventListener('change', e => { const v = parseInt(e.target.value, 10); fam().budget = v > 0 ? v : null; save(); });
+  const st = $('.xsFamState', root);
+  const upd = () => { st.textContent = famDirty() ? '保存していない変更があります' : ''; st.style.color = famDirty() ? 'var(--ng)' : ''; };
+  const onIn = () => { famDraft = { dislike: $('.xsDislike', root).value, like: $('.xsLike', root).value, budget: $('.xsBudget', root).value }; upd(); };
+  ['.xsDislike', '.xsLike', '.xsBudget'].forEach(s => $(s, root).addEventListener('input', onIn));
+  upd();
+  $('.xsFamSave', root).addEventListener('click', async () => { onIn(); await saveFamily(); if (M) { M.close(true); openSettings(); } });
+  /* 好みを変えて保存していないときだけ、閉じる前に確認する */
+  if (M) M.beforeClose = () => {
+    if (!famDirty()) { famDraft = null; return true; }
+    confirmBox('家族の好みの変更が保存されていません。', ['保存して閉じる', '保存せずに閉じる'], async ch => {
+      if (ch === 0) { await saveFamily(); M.close(true); }
+      else { famDraft = null; M.close(true); toast('変更を取り消しました'); }
+    });
+    return false;
+  };
   $('.xsStaples', root).addEventListener('click', openStaples);
   $('.xsPacks', root).addEventListener('click', openPackList);
 }
