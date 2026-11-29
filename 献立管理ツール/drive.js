@@ -180,3 +180,12 @@ function bindDriveSettings(root, reopen){
   if (q('.gdRestore')) q('.gdRestore').addEventListener('click', () => gdRestore(reopen));
   if (q('.gdOff')) q('.gdOff').addEventListener('click', () => confirmBox('Googleドライブへの自動保存をやめますか？（ドライブのファイルは消えません）', ['やめる'], () => { gdDisconnect(); reopen(); toast('自動保存をオフにしました'); }, true));
 }
+
+/* 古いデータを整理する前に、そのときのデータを別ファイルでドライブに残す */
+async function gdUploadArchive(name){
+  const body = JSON.stringify({ app:'献立管理', kind:'整理前の保存', savedAt: new Date().toISOString(), state }, null, 1);
+  const boundary = 'kondate' + Date.now();
+  const meta = JSON.stringify({ name, mimeType: 'application/json' });
+  const multipart = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+  await gdFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method:'POST', headers:{ 'Content-Type':'multipart/related; boundary=' + boundary }, body: multipart });
+}

@@ -1294,7 +1294,7 @@ function renderShop(sh){
   let total = 0, priced = 0;
   const groups = {};
   for (const b of sh.buy) (groups[catOf(b.name)] ||= []).push(b);
-  const buyHtml = CATS.filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}<button class="small catchk" data-act="scat" data-cat="${esc(c)}">${groups[c].every(b => C[b.key]) ? 'まとめて外す' : 'まとめてチェック'}</button></div>` + sortChecked(groups[c]).map(b => {
+  const buyHtml = shopCats().filter(c => groups[c]).map(c => `<div class="catttl">${esc(c)}<button class="small catchk" data-act="scat" data-cat="${esc(c)}">${groups[c].every(b => C[b.key]) ? 'まとめて外す' : 'まとめてチェック'}</button></div>` + sortChecked(groups[c]).map(b => {
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
     if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + (b.p ? `　在庫 ${fmtPantry(b.p)}` : '') + (b.freq ? `　いつも約${b.freq.avg}日ごと` : '') + (est != null ? `　約${yen(est)}` : ''));
@@ -1385,7 +1385,7 @@ function shopText(){
   const lines = [`🛒 買い出しリスト（${mdw(s)}${ymd(s) !== ymd(e) ? '〜' + mdw(e) : ''}）`];
   const groups = {};
   for (const b of sh.buy) if (!state.shopChecked[b.key]) (groups[catOf(b.name)] ||= []).push(b);
-  for (const c of CATS) if (groups[c]) { lines.push(`【${c}】`); for (const b of groups[c]) lines.push(`・${b.name}${b.amount != null ? ' ' + fmtPack(b.amount, b.unit, b.per, b.perUnit) : ''}`); }
+  for (const c of shopCats()) if (groups[c]) { lines.push(`【${c}】`); for (const b of groups[c]) lines.push(`・${b.name}${b.amount != null ? ' ' + fmtPack(b.amount, b.unit, b.per, b.perUnit) : ''}`); }
   const ex = sh.extras.filter(x => !state.shopChecked[x.key]);
   if (ex.length) { lines.push('【その他】'); for (const x of ex) lines.push(`・${x.name}${x.unit && x.qty != null ? ' ' + fmtPack(x.qty, x.unit, x.per, x.perUnit) : ''}`); }
   const lw = sh.low.filter(o => !state.shopChecked[o.key]);
@@ -1801,6 +1801,7 @@ document.addEventListener('click', e => {
     /* レシピ帳 */
     case 'rtype': rv.type = t.dataset.t; render(); break;
     case 'ravoid': rv.showAvoid = !rv.showAvoid; render(); break;
+    case 'todaypick': openTodayPick(); break;
     case 'rtag': rv.tag = rv.tag === t.dataset.t ? '' : t.dataset.t; render(); break;
     case 'rnew': openRecipeEditor(null); break;
     case 'redit': openRecipeEditor(t.dataset.n); break;
@@ -1826,6 +1827,7 @@ const imported = checkHashImport();
 if (imported) starting = false;
 render();
 if (!imported) setTimeout(checkPastMeals, 400);
+setTimeout(() => autoCleanup(false), 3000);
 /* アプリを開いたままQRのリンクを開いたときも受け取る */
 window.addEventListener('hashchange', () => { if (checkHashImport()) { starting = false; render(); } });
 /* Googleドライブ：部品を先に読み込み、未保存があれば保存する */

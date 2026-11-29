@@ -356,3 +356,6 @@ html,body{overflow-x:hidden}
 
 /* スタート画面の右下の版の番号 */
 .startver{position:fixed;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));font-size:11px;color:var(--sub);pointer-events:none}
+
+/* スタート画面の「今日何作る？」 */
+.todayBtn{width:100%;padding:16px;font-size:17px;border-radius:16px}

@@ -200,6 +200,7 @@ function renderStart(){
   const card = (tab, icon, title, sub) => `<button class="startcard" data-act="tab" data-tab="${tab}"><span class="si">${icon}</span><span class="st"><b>${title}</b><small>${sub}</small></span><span class="sa">›</span></button>`;
   $('#main').innerHTML = `<div class="start">
     <div class="startdate">${d.getMonth()+1}月${d.getDate()}日（${WD[d.getDay()]}）</div>
+    <button class="primary todayBtn" data-act="todaypick">🍳 今日何作る？</button>
     ${card('plan', '📅', '献立', todays.length ? '今日：' + esc(todays.map(m => m.slot + ' ' + (m.name || (m.kind === 'eatout' ? '外食' : '—'))).join('、')) : '今日の献立はまだありません')}
     ${card('pantry', '🧊', '在庫', `${state.pantry.filter(isAvail).length}品${soon ? `・期限が近い物 ${soon}品` : ''}`)}
     ${card('shop', '🛒', '買い出し', remain ? `買う物 ${remain}品` : '買う物はありません')}
@@ -492,7 +493,10 @@ function extraSettingsHtml(){
     <div class="inl"><button class="small primary xsFamSave">💾 好みを保存</button><span class="hint xsFamState"></span></div>
     ${(familyAvoid() && f.avoid.ings.length) ? `<div class="hint" style="margin-top:4px">避ける食材：${esc(f.avoid.ings.join('・'))}${f.avoid.local ? '（アプリ内の判断。保存を押すとGeminiでも確かめます）' : '（Geminiで確認済み）'}</div>` : ''}
     <div class="lbl">食材の設定</div>
-    <div class="inl"><button class="small xsStaples">⭐ 常備品の管理</button><button class="small xsPacks">📦 入り数の一覧</button></div>`;
+    <div class="inl"><button class="small xsStaples">⭐ 常備品の管理</button><button class="small xsPacks">📦 入り数の一覧</button><button class="small xsCatOrder">🏪 売り場の順番</button></div>
+    <div class="lbl">古いデータの整理</div>
+    <div class="hint">半年以上前の献立は、日付と料理名だけ残して材料やメモを消し、古い買い物の履歴は回数だけ残します（1日1回、自動）。${(typeof gdGet === 'function' && gdGet('on')) ? 'ドライブに接続しているので、整理の前にそのときのデータを別ファイルで保存します。' : 'ドライブに接続すると、整理の前にデータを別ファイルで保存します。'}${state.lastCleanupDone ? `<br>前回の整理：${esc(state.lastCleanupDone)}` : ''}</div>
+    <div class="inl"><button class="small xsClean">🧹 今すぐ整理</button></div>`;
 }
 /* 家族の好み：保存するまでは下書き（設定を開き直しても残る）。保存したときだけ反映 */
 let famDraft = null;
@@ -586,4 +590,138 @@ function bindExtraSettings(root, M){
   };
   $('.xsStaples', root).addEventListener('click', openStaples);
   $('.xsPacks', root).addEventListener('click', openPackList);
+  $('.xsCatOrder', root).addEventListener('click', openCatOrder);
+  $('.xsClean', root).addEventListener('click', () => autoCleanup(true));
+}
+
+/* =========================================================
+   売り場の順番（買い出しリストの並び）
+   ========================================================= */
+function shopCats(){
+  const o = (state.catOrder || []).filter(c => CATS.includes(c));
+  return [...o, ...CATS.filter(c => !o.includes(c))];
+}
+function openCatOrder(){
+  let order = shopCats();
+  const M = openModal(`${mhead('🏪 売り場の順番')}<div class="mbody">
+      <div class="hint">よく行くお店で回る順に並べると、買い出しリストがこの順になります。</div>
+      <div class="liblist coList" style="margin-top:8px"></div>
+    </div><div class="mfoot"><button class="coReset">元の順に戻す</button><span class="sp"></span><button class="primary" data-close>閉じる</button></div>`);
+  const draw = () => {
+    $('.coList', M.el).innerHTML = order.map((c, i) => `<div class="libitem"><span>${i + 1}. ${esc(c)}</span><span class="inl" style="margin:0;flex-wrap:nowrap">
+      <button class="small" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="上へ">▲</button><button class="small" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} aria-label="下へ">▼</button></span></div>`).join('');
+  };
+  const keep = () => { state.catOrder = order.slice(); save(); render(); draw(); };
+  draw();
+  M.el.addEventListener('click', e => {
+    const u = e.target.closest('[data-up]'), d = e.target.closest('[data-down]');
+    if (u) { const i = +u.dataset.up; [order[i - 1], order[i]] = [order[i], order[i - 1]]; keep(); }
+    else if (d) { const i = +d.dataset.down; [order[i + 1], order[i]] = [order[i], order[i + 1]]; keep(); }
+    else if (e.target.closest('.coReset')) { order = CATS.slice(); state.catOrder = null; save(); render(); draw(); toast('元の順に戻しました'); }
+  });
+}
+
+/* =========================================================
+   今日何作る？（スタート画面から1タップ）
+   ========================================================= */
+function todayCandidates(){
+  const t = todayStr();
+  const soon = new Set(state.pantry.filter(p => p.exp && isAvail(p) && daysBetween(t, p.exp) <= 3).map(p => p.name));
+  const lm = lastMadeMap(), recent = ymd(addDays(today0(), -3));
+  return sortedRecipes()
+    .map(r => ({ r, miss: missingOf(r), soon: r.items.filter(it => soon.has(it.name)).map(it => it.name),
+                 used: r.items.filter(it => catOf(it.name) !== '調味料' && covered(it.name)).length }))
+    .filter(x => x.miss.length <= 1 && x.used >= 1 && !(lm[x.r.name] && lm[x.r.name] >= recent))
+    .map(x => ({ ...x, score: x.used + x.soon.length * 2 - x.miss.length * 3 + (x.r.fav ? 1 : 0) + (x.r.type === '主菜' ? 0.5 : 0) }))
+    .sort((a, b) => b.score - a.score || (b.r.count - a.r.count))
+    .slice(0, 6);
+}
+function addMealNow(src, slot){
+  const items = cleanItems(src.items || []);
+  const meal = { id: uid(), date: todayStr(), slot, name: src.name, items, memo: src.memo || '', done: false, consumed: [], kind: 'cook' };
+  const snap = snapState();
+  rememberItems(items);
+  const prev = state.library[src.name];
+  if (prev) prev.count = (prev.count || 0) + 1;
+  else if (!PRESETS[src.name]) state.library[src.name] = { items: clone(items), memo: meal.memo, servings: state.people || 2, count: 1 };
+  state.meals.push(meal);
+  save(); render();
+  showUndo(`今日の${slot}を「${src.name}」にしました`, snap);
+}
+function openTodayPick(){
+  let slot = '夜';
+  const cands = todayCandidates();
+  const row = (name, sub, attr) => `<div class="mrow"><span class="sp"><b>${esc(name)}</b><br><span class="hint">${esc(sub)}</span></span><button class="small primary" ${attr}>これにする</button></div>`;
+  const M = openModal(`${mhead('🍳 今日何作る？')}<div class="mbody">
+      <div class="seg tpSlot">${SLOTS.map(s => `<button data-slot="${s}" class="${s === slot ? 'on' : ''}">${s}</button>`).join('')}</div>
+      ${hasAI() ? `<button class="primary tpAi" style="width:100%;margin-top:10px">🤖 Geminiに在庫と期限から提案してもらう</button>` : ''}
+      <div class="tpAiList"></div>
+      <h3 style="font-size:15px;margin:14px 0 6px">🧊 在庫で作れる料理</h3>
+      ${cands.length ? cands.map((x, i) => row(x.r.name, [x.miss.length ? `足りない：${x.miss.join('・')}` : '在庫でそろいます', x.soon.length ? `期限が近い${x.soon.join('・')}を使う` : ''].filter(Boolean).join('／'), `data-tp="${i}"`)).join('')
+        : '<div class="hint">在庫でそろう料理が見つかりませんでした。在庫を登録するか、Geminiの提案を使ってください。</div>'}
+      <div class="hint" style="margin-top:8px">「これにする」を押すと、今日の献立にそのまま入ります。</div>
+    </div>`);
+  let aiList = [];
+  M.el.addEventListener('click', async e => {
+    const s = e.target.closest('.tpSlot [data-slot]');
+    if (s) { slot = s.dataset.slot; $$('.tpSlot button', M.el).forEach(b => b.classList.toggle('on', b === s)); return; }
+    const c = e.target.closest('[data-tp]');
+    if (c) { const r = cands[+c.dataset.tp].r; M.close(); addMealNow({ name: r.name, items: scaledItems(r), memo: r.memo }, slot); return; }
+    const a = e.target.closest('[data-tpai]');
+    if (a) { const r = aiList[+a.dataset.tpai]; M.close(); saveAiRecipe(r); addMealNow(r, slot); return; }
+    if (e.target.closest('.tpAi')) {
+      const r = await aiRun('今日の献立を考えています', () => callGemini({
+        parts:[{ text:
+`今日の${slot}ごはんに作る家庭料理を1〜3品提案してください。今ある在庫、特に期限が近い食材をできるだけ使い、足りない材料はなるべく少なくします。最近作った料理とは重ならないようにします。
+人数：${state.people}人分
+${familyLine()}
+【在庫】
+${pantryText()}
+
+【最近・予定の献立】
+${recentMealsText()}
+
+各料理には、選んだ理由（どの在庫を使うか）を reason に短く書き、材料（${state.people}人分）と、簡単な作り方の手順を入れてください。
+${aiRules()}` }],
+        schema: { type:'OBJECT', properties:{ recipes:{ type:'ARRAY', items:S_RECIPE } }, required:['recipes'] },
+        temperature: 0.8
+      }));
+      if (!r || !r.recipes || !r.recipes.length) { if (r) toast('提案がありませんでした'); return; }
+      aiList = r.recipes.slice(0, 3).map(x => ({ name: x.name, type: RECIPE_TYPES.includes(x.type) ? x.type : '主菜', reason: x.reason || '', items: normItems(x.items), memo: stepsToMemo(x.steps) }));
+      $('.tpAiList', M.el).innerHTML = `<h3 style="font-size:15px;margin:14px 0 6px">🤖 Geminiの提案</h3>` +
+        aiList.map((x, i) => row(x.name, x.reason || x.items.map(it => it.name).join('・'), `data-tpai="${i}"`)).join('');
+    }
+  });
+}
+
+/* =========================================================
+   古いデータの整理（半年以上前）
+   ========================================================= */
+const OLD_DAYS = 183;
+async function autoCleanup(force){
+  const today = todayStr();
+  if (!force && state.lastCleanup === today) return;
+  const lim = ymd(addDays(today0(), -OLD_DAYS)), limT = Date.now() - OLD_DAYS * 86400000;
+  const meals = state.meals.filter(m => m.date < lim && !m.archived && ((m.items && m.items.length) || m.memo || (m.consumed && m.consumed.length)));
+  const hist = (state.shopHistory || []).filter(h => new Date(h.at).getTime() < limT);
+  if (!meals.length && !hist.length) {
+    state.lastCleanup = today; save();
+    if (force) toast('半年以上前の、整理するデータはありませんでした');
+    return;
+  }
+  /* ドライブを使っているときは、整理の前に別ファイルで残す（つながっていないときは次の機会に） */
+  if (typeof gdGet === 'function' && gdGet('on')) {
+    if (!gdToken()) { if (force) toast('ドライブへの接続が切れています。☁ボタンで接続してから整理します'); return; }
+    try { await gdUploadArchive(`献立管理_整理前_${today.replace(/-/g, '')}.json`); }
+    catch (e) { if (force) toast('ドライブへの保存に失敗したので、整理しませんでした'); return; }
+  }
+  for (const m of meals) { m.items = []; m.memo = ''; m.consumed = []; m.archived = true; }
+  if (hist.length) {
+    const st = (state.archived ||= {});
+    st.shopTrips = (st.shopTrips || 0) + hist.length;
+    state.shopHistory = state.shopHistory.filter(h => !hist.includes(h));
+  }
+  state.lastCleanup = today; state.lastCleanupDone = `${md(today0())} 献立${meals.length}件・買い物の履歴${hist.length}回`;
+  save();
+  toast(`半年以上前のデータを整理しました（献立${meals.length}件・買い物の履歴${hist.length}回）`);
 }
