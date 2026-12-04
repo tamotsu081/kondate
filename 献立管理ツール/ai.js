@@ -37,7 +37,7 @@ function pantryText(){
   if (!av.length) return '（在庫の登録なし）';
   return av.map(p => {
     const d = p.exp ? daysBetween(t, p.exp) : null;
-    return `・${p.name} ${fmtPantry(p)}${d != null ? `（期限まで${d}日）` : ''}`;
+    return `・${p.name} ${fmtPantry(p)}${d == null ? '' : d < 0 ? `（期限を${-d}日過ぎている）` : `（期限まで${d}日）`}`;
   }).join('\n');
 }
 function recentMealsText(days=14){

@@ -77,7 +77,8 @@ function stepOf(q, u){
   const k = unitKind(u);
   if (k === 'g' || k === 'ml') return (q != null && q < 50) ? 10 : 50;
   if (k === 'spoon' || k === 'go') return 0.5;
-  return (q != null && q < 1) ? 0.25 : 1;
+  /* 1未満の量は1/4ずつ増減する（0から増やすときは1ずつ） */
+  return (q != null && q > 0 && q < 1) ? 0.25 : 1;
 }
 function roundQty(q, u){
   const k = unitKind(u);
@@ -188,7 +189,13 @@ function migratePantry(p){
 /* ---------- 在庫 ---------- */
 const pantryOf = name => state.pantry.filter(p => p.name === name);
 const isAvail = p => p.mode === 'level' ? p.level !== 'なし' : (p.qty == null || p.qty > 0);
-const pantryFind = name => pantryOf(name).find(isAvail);
+/* 期限まであと何日か（在庫切れの物・期限のない物は null） */
+const expLeft = p => (p.exp && isAvail(p)) ? daysBetween(todayStr(), p.exp) : null;
+const isExpired = p => { const d = expLeft(p); return d != null && d < 0; };
+const isSoon = p => { const d = expLeft(p); return d != null && d >= 0 && d <= SOON_DAYS; };
+/* 料理に使える在庫：在庫があり、期限が過ぎていない物 */
+const isUsable = p => isAvail(p) && !isExpired(p);
+const pantryFind = name => pantryOf(name).find(isUsable);
 const pantryHas = name => !!pantryFind(name);
 function fmtPantry(p){
   if (p.mode === 'level') return p.level === 'なし' ? 'なし' : '残り' + p.level;
@@ -207,16 +214,18 @@ function addToPantry(name, qty, unit){
   learn(name, unit);
   const ps = pantryOf(name);
   const lv = ps.find(p => p.mode === 'level');
-  if (lv) { lv.level = '多い'; return lv; }
+  /* 在庫切れから補充したときは、前の期限を引き継がずに目安を付け直す */
+  if (lv) { if (!isUsable(lv)) lv.exp = autoExp(name); lv.level = '多い'; return lv; }
   const pr = ps.find(p => p.mode === 'presence');
-  if (pr) { pr.qty = null; return pr; }
+  if (pr) { if (!isUsable(pr)) pr.exp = autoExp(name); pr.qty = null; return pr; }
   if (unitKind(unit) === 'free') qty = null;
   let p = ps.find(x => x.unit === unit) || (qty == null ? ps.find(x => x.qty == null || x.qty === 0) : null);
   if (p) {
-    const wasEmpty = p.qty === 0;
+    /* 在庫切れ・期限切れの物を買い足したときは、期限の目安を付け直す */
+    const stale = p.qty === 0 || isExpired(p);
     if (qty == null) { if (p.qty === 0) p.qty = null; }
     else p.qty = (p.qty == null || p.qty === 0) ? qty : r3(p.qty + qty);
-    if (wasEmpty || !p.exp) p.exp = autoExp(name);
+    if (stale || !p.exp) p.exp = autoExp(name);
     return p;
   }
   const mode = defaultMode(name);
@@ -266,8 +275,7 @@ function sortedRecipes(includeAvoid){
 /* 在庫でそろうか：足りない材料の名前 */
 function covered(name){
   const ps = pantryOf(name);
-  if (ps.some(isAvail)) return true;
-  return false;
+  return ps.some(isUsable);
 }
 const missingOf = r => r.items.filter(it => !covered(it.name) && unitKind(it.unit) !== 'free' && !['調味料'].includes(catOf(it.name))).map(it => it.name);
 /* ひな形の量を人数に合わせる（ひな形は2人分） */
@@ -624,13 +632,13 @@ function mealCard(m, soonSet){
       ${kindTxt ? `<span class="kind">${kindTxt}</span>` : ''}
       ${url ? `<a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener" data-stop="1">🔗</a>` : ''}
       ${m.kind === 'cook' ? `<button class="donebtn" data-act="done" data-id="${m.id}" aria-label="作った">✓</button>` : ''}</div>
-    ${m.kind === 'cook' && m.items.length ? `<div class="chips">${m.items.map(it => `<span class="chip ${soonSet.has(it.name) ? 'soon' : pantryHas(it.name) ? 'have' : ''}">${esc(it.name)}</span>`).join('')}</div>` : ''}
+    ${m.kind === 'cook' && m.items.length ? `<div class="chips">${m.items.map(it => `<span class="chip ${soonSet.has(it.name) ? 'soon' : pantryHas(it.name) ? 'have' : pantryOf(it.name).some(isExpired) ? 'expd' : ''}">${esc(it.name)}</span>`).join('')}</div>` : ''}
     ${miss.length ? `<div class="miss">在庫なし ${miss.length}品</div>` : ''}
   </div>`;
 }
 function soonNames(){
   const t = todayStr(), s = new Set();
-  for (const p of state.pantry) if (p.exp && isAvail(p) && daysBetween(t, p.exp) <= 2) s.add(p.name);
+  for (const p of state.pantry) if (isSoon(p)) s.add(p.name);
   return s;
 }
 function renderPlan(){
@@ -680,7 +688,7 @@ function renderPlan(){
     <div class="days">${html}</div>
     <button class="morebtn" data-act="pmore">▼ さらに先の日を表示</button>
     ${plan.ahead > 14 ? '<button class="morebtn" data-act="pless">▲ 先の日を隠す（2週間分に戻す）</button>' : ''}
-    <div class="legend">材料の色：<span class="chip have">緑</span>在庫あり <span class="chip soon">赤</span>期限が近い <span class="chip">灰</span>在庫なし<br>✓ で「作った」／料理を長押しで別の日へ移動</div>`;
+    <div class="legend">材料の色：<span class="chip have">緑</span>在庫あり <span class="chip soon">黄</span>期限が近い <span class="chip expd">赤</span>期限切れ <span class="chip">灰</span>在庫なし<br>✓ で「作った」／料理を長押しで別の日へ移動</div>`;
 }
 function renderMonth(byDate, today){
   const base = plan.month || today.slice(0, 7);
@@ -741,7 +749,8 @@ function openHints(){
   const lm = lastMadeMap();
   const canMake = rs.map(r => ({ r, miss: missingOf(r) })).filter(x => x.miss.length <= 2)
     .sort((a,b) => a.miss.length - b.miss.length || (b.r.fav - a.r.fav) || (b.r.count - a.r.count)).slice(0, 12);
-  const soonPs = state.pantry.filter(p => p.exp && isAvail(p) && daysBetween(t, p.exp) <= 3).sort((a,b) => a.exp.localeCompare(b.exp));
+  const soonPs = state.pantry.filter(isSoon).sort((a,b) => a.exp.localeCompare(b.exp));
+  const expdPs = state.pantry.filter(isExpired).sort((a,b) => a.exp.localeCompare(b.exp));
   const soonSet = new Set(soonPs.map(p => p.name));
   const useSoon = rs.map(r => ({ r, hit: r.items.filter(it => soonSet.has(it.name)).map(it => it.name) })).filter(x => x.hit.length)
     .sort((a,b) => b.hit.length - a.hit.length).slice(0, 10);
@@ -751,6 +760,7 @@ function openHints(){
   const btn = (r, sub) => `<div class="mrow"><span class="sp"><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><br><span class="hint">${esc(sub)}</span></span><button class="small primary" data-use="${esc(r.name)}">献立に入れる</button></div>`;
   const M = openModal(`${mhead('💡 献立のヒント')}<div class="mbody">
     <button class="primary" data-aisug style="width:100%;margin-bottom:10px">🤖 Geminiに在庫から料理を提案してもらう</button>
+    ${expdPs.length ? `<div class="notice ng">期限切れの食材：${expdPs.map(p => `${esc(p.name)}（${esc(expLabel(p.exp))}）`).join('、')}<br><small>使えるか確かめて、在庫の数を直してください</small></div>` : ''}
     ${soonPs.length ? `<div class="notice warn">期限が近い食材：${soonPs.map(p => `${esc(p.name)}（${esc(expLabel(p.exp))}）`).join('、')}</div>` : ''}
     <h3 style="font-size:15px;margin:6px 0">🧊 在庫で作れる料理</h3>
     ${canMake.map(x => btn(x.r, x.miss.length ? `足りない：${x.miss.join('・')}` : '在庫でそろいます')).join('') || '<div class="hint">在庫を登録すると、作れる料理が出ます。</div>'}
@@ -1005,7 +1015,8 @@ function renderPantry(){
   const freq = Object.keys(state.usage).sort((a,b) => state.usage[b] - state.usage[a]).filter(n => !pantryHas(n)).slice(0, 12);
   const row = p => {
     const tags = [];
-    if (p.exp) { const d = daysBetween(t, p.exp); tags.push(`<span class="tag ${d < 0 ? 'ng' : d <= 2 ? 'ng' : d <= 4 ? 'warn' : ''}">${esc(expLabel(p.exp))}</span>`); }
+    /* 在庫切れの物は期限を出さない（次に補充したときに期限を付け直す） */
+    if (p.exp && isAvail(p)) { const d = daysBetween(t, p.exp); tags.push(`<span class="tag ${d < 0 ? 'ng' : d <= SOON_DAYS ? 'warn' : ''}">${esc(expLabel(p.exp))}</span>`); }
     if (place === 'すべて') tags.push(`<span class="tag">${esc(p.place)}</span>`);
     { const pt = packStockText(p); if (pt) tags.push(`<span class="tag">${esc(pt)}</span>`); }
     if (p.staple) tags.push('<span class="tag acc">常備品</span>');
@@ -1019,7 +1030,10 @@ function renderPantry(){
         <div class="pinfo" data-act="pinfo" data-id="${p.id}"><div class="pname">${esc(p.name)}</div>${tags.length ? `<div class="pmeta">${tags.join('')}</div>` : ''}</div>
         <div class="pctl">${ctl}</div></div></div>`;
   };
-  const sortP = arr => arr.sort((a,b) => ((a.exp || '9999') .localeCompare(b.exp || '9999')) || a.name.localeCompare(b.name, 'ja'));
+  /* 在庫がある物を期限の近い順に並べ、在庫切れの物はその後ろに名前順で並べる */
+  const sortP = arr => arr.sort((a,b) => (isAvail(b) - isAvail(a))
+    || (isAvail(a) ? (a.exp || '9999').localeCompare(b.exp || '9999') : 0)
+    || a.name.localeCompare(b.name, 'ja'));
   $('#main').innerHTML = `
     <div class="card imgcard">
       <button class="primary" data-act="airecipeimg" data-ctx="pantry" style="width:100%">📷 レシピの画像から材料を読み込む</button>
@@ -1089,13 +1103,13 @@ function stepPantry(p, dir){
   if (dir < 0) p.qty = p.qty > st ? r3(p.qty - st) : 0;
   else { if (p.qty === 0) p.exp = autoExp(p.name); p.qty = r3(p.qty + st); }
 }
-function deletePantry(p){ const snap = snapState(); toTrash('pantry', p); state.pantry = state.pantry.filter(x => x !== p); save(); render(); showUndo(`${p.name} を削除しました`, snap); return; toast(`${p.name} を削除しました（ゴミ箱から戻せます）`); }
+function deletePantry(p){ const snap = snapState(); toTrash('pantry', p); state.pantry = state.pantry.filter(x => x !== p); save(); render(); showUndo(`${p.name} を削除しました`, snap); }
 function openPantryDetail(p){
   const draw = () => {
     const pr = state.prices[p.name];
     return `${mhead(p.name)}<div class="mbody"><div class="kv">
       <label>量の管理</label><div class="seg" data-f="mode">${[['qty','数で'],['presence','ある/ない'],['level','残量']].map(([k,l]) => `<button data-v="${k}" class="${p.mode===k?'on':''}">${l}</button>`).join('')}</div>
-      <label>期限</label><div class="swrow"><input type="date" data-f="exp" value="${esc(p.exp || '')}"><button class="small" data-f="expauto">目安</button><button class="small" data-f="expclear">なし</button></div>
+      <label>期限</label><div><div class="swrow"><input type="date" data-f="exp" value="${esc(isAvail(p) ? (p.exp || '') : '')}"><button class="small" data-f="expauto">目安</button><button class="small" data-f="expclear">なし</button></div>${isAvail(p) ? '' : '<div class="hint" style="margin-top:4px">在庫切れなので期限は出していません。補充すると期限の目安を付け直します</div>'}</div>
       <label>保管場所</label><div><div class="seg" data-f="place">${PLACES.map(pl => `<button data-v="${pl}" class="${p.place===pl?'on':''}">${pl}</button>`).join('')}</div><div class="hint" style="margin-top:4px">冷凍にすると期限の目安を${FREEZE_DAYS}日（3週間）延ばし、冷凍から戻すと冷凍したときの残り日数に戻します</div></div>
       <label>常備品</label><label class="swrow" style="font-weight:normal;color:var(--ink)"><input type="checkbox" data-f="staple" ${p.staple?'checked':''}>いつも家に置いておく（少なくなったら買い出しリストへ）</label>
       ${p.staple ? `<label>知らせる時</label><div style="font-size:14px">${alertLineHtml(p, 'data-f="min"')}</div>` : ''}
@@ -1189,15 +1203,17 @@ function computeShop(){
   const buy = [], check = [], ok = [];
   for (const e0 of need.values()) {
     const e = { ...e0, dishes:[...e0.dishes] };
-    const ps = pantryOf(e.name), pv = ps.filter(isAvail);
+    const ps = pantryOf(e.name), pv = ps.filter(isUsable);
+    /* 在庫はあるが期限が過ぎている物は、買う物に出して理由を添える */
+    const expd = ps.some(isExpired) || undefined;
     const key = 'n:' + e.name + '|' + e.unit;
     const special = ps.find(p => p.mode !== 'qty');
     if (special) {
-      if (isAvail(special)) ok.push({ ...e, have:special });
-      else buy.push({ ...e, key, amount:null, refill:true });
+      if (isUsable(special)) ok.push({ ...e, have:special });
+      else buy.push({ ...e, key, amount:null, refill:true, expd });
       continue;
     }
-    if (!pv.length) { const sl = SEASON_LIKE(e.name) && ['spoon','free'].includes(unitKind(e.unit)); buy.push({ ...e, key, amount: e.hasNum && !sl ? e.qty : null, refill: sl }); continue; }
+    if (!pv.length) { const sl = SEASON_LIKE(e.name) && ['spoon','free'].includes(unitKind(e.unit)); buy.push({ ...e, key, amount: e.hasNum && !sl ? e.qty : null, refill: sl, expd }); continue; }
     if (!e.hasNum || SEASON_LIKE(e.name)) { ok.push({ ...e, have:pv[0] }); continue; }
     const same = pv.find(p => p.unit === e.unit && p.qty != null);
     if (same) {
@@ -1298,7 +1314,7 @@ function renderShop(sh){
     const est = estimate(b.name, b.amount, b.unit); if (est != null) { total += est; priced++; }
     const amt = b.refill && b.amount == null ? '補充' : b.amount == null ? (unitKind(b.unit) === 'free' ? b.unit : '量未定') : fmtPack(b.amount, b.unit, b.per, b.perUnit);
     if (b.promoted) return row(b.key, b.name, amt, '補充の候補から追加' + (b.p && b.p.staple ? '（常備品）' : '') + (b.p ? `　在庫 ${fmtPantry(b.p)}` : '') + (b.freq ? `　いつも約${b.freq.avg}日ごと` : '') + (est != null ? `　約${yen(est)}` : ''));
-    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + editedTxt(b) + (b.mergedTxt ? `　＋手入力分（${b.mergedTxt.join('・')}）を合算` : '') + (b.usual && !b.edited ? '　（買うときの量）' : '') + (est != null ? `　約${yen(est)}` : ''));
+    return row(b.key, b.name, amt, dishTxt(b.dishes) + (b.have ? `　（在庫 ${fmtPantry(b.have)} ／ 必要 ${fmtAmount(b.qty, b.innerNeed != null ? b.perUnit : (b.orig ? b.orig.unit : b.unit))}）` : (b.innerNeed != null ? `　（足りない分 ${fmtAmount(b.innerNeed, b.perUnit)}）` : '')) + (b.expd ? '　（在庫は期限切れ）' : '') + editedTxt(b) + (b.mergedTxt ? `　＋手入力分（${b.mergedTxt.join('・')}）を合算` : '') + (b.usual && !b.edited ? '　（買うときの量）' : '') + (est != null ? `　約${yen(est)}` : ''));
   }).join('')).join('');
   const checkHtml = sortChecked(sh.check).map(c => row(c.key, c.name, c.edited ? amtLabel(c.amount, c.unit, c.per, c.perUnit) : '要確認', `必要 ${fmtAmount(c.qty, c.orig ? c.orig.unit : c.unit)} ／ 在庫 ${c.haves.map(fmtPantry).join('・')}　${dishTxt(c.dishes)}`)).join('');
   const lowHtml = sortChecked(sh.low).map(o => row(o.key, o.name, (o.edited || o.usual) ? amtLabel(o.amount, o.unit, o.per, o.perUnit) : '量',
@@ -1445,7 +1461,7 @@ function openApply(){
       if (r.kind === 'buy') addP();
       else if (r.kind === 'check') { const p = r.ref.haves.find(p => p.qty != null && p.unit === r.unit); if (p && r.qty != null) p.qty = r3(p.qty + r.qty); else if (!p) addP(); }
       else if (r.kind === 'low' && !r.ref.p) addP();
-      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level') p.level = '多い'; else if (p.mode === 'presence') p.qty = null; else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); if (r.pack) p.pack = r.pack; } else addP(); }
+      else if (r.kind === 'low') { const p = r.ref.p; if (p.mode === 'level' || p.mode === 'presence') { if (!isUsable(p)) p.exp = autoExp(p.name); if (p.mode === 'level') p.level = '多い'; else p.qty = null; } else if (r.unit === p.unit || !r.unit) { p.qty = r3((p.qty || 0) + (r.qty ?? 1)); p.exp = autoExp(p.name); if (r.pack) p.pack = r.pack; } else addP(); }
       else if (r.kind === 'extra') { if (getIng(r.name)) addP(); state.extras = state.extras.filter(x => x.id !== r.ref.id); }
       bumpUsage(r.name);
     }
@@ -1745,13 +1761,14 @@ document.addEventListener('click', e => {
     case 'pplace': state.pantryPlace = t.dataset.pl; save(); render(); break;
     case 'pminus': if (p) { stepPantry(p, -1); save(); render(); } break;
     case 'pplus': if (p) { stepPantry(p, 1); save(); render(); } break;
-    case 'pamt': if (p) openPicker(p, () => {
+    case 'pamt': if (p) { const wasOut = !isAvail(p); openPicker(p, () => {
       if (p.per && p.perUnit) { p.pack = { unit:p.unit, n:p.per }; p.qty = p.qty == null ? null : r3(p.qty * p.per); p.unit = p.perUnit; }
       delete p.per; delete p.perUnit;
-      if (p.qty) p.exp = p.exp || autoExp(p.name); save(); render();
-    }); break;
-    case 'ppres': if (p) { p.qty = p.qty === 0 ? null : 0; save(); render(); } break;
-    case 'plevel': if (p) { p.level = t.dataset.l; save(); render(); } break;
+      /* 在庫切れから補充したときは、前の期限を引き継がずに目安を付け直す */
+      if (p.qty) p.exp = (wasOut || !p.exp) ? autoExp(p.name) : p.exp; save(); render();
+    }); } break;
+    case 'ppres': if (p) { const wasOut = p.qty === 0; p.qty = wasOut ? null : 0; if (wasOut) p.exp = autoExp(p.name); save(); render(); } break;
+    case 'plevel': if (p) { const wasOut = p.level === 'なし'; p.level = t.dataset.l; if (wasOut && p.level !== 'なし') p.exp = autoExp(p.name); save(); render(); } break;
     case 'pinfo': if (p) openPantryDetail(p); break;
     case 'pfreq': {
       const n = t.dataset.n, la = state.lastAmt[n];

@@ -195,14 +195,14 @@ function renderStart(){
   const todays = state.meals.filter(m => m.date === t).sort((a,b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot));
   const sh = computeShop();
   const remain = sh.buy.filter(b => !state.shopChecked[b.key]).length + sh.extras.filter(x => !state.shopChecked[x.key]).length;
-  const soon = state.pantry.filter(p => p.exp && isAvail(p) && daysBetween(t, p.exp) <= 2).length;
+  const soon = state.pantry.filter(isSoon).length, expd = state.pantry.filter(isExpired).length;
   const rs = recipeNames();
   const card = (tab, icon, title, sub) => `<button class="startcard" data-act="tab" data-tab="${tab}"><span class="si">${icon}</span><span class="st"><b>${title}</b><small>${sub}</small></span><span class="sa">›</span></button>`;
   $('#main').innerHTML = `<div class="start">
     <div class="startdate">${d.getMonth()+1}月${d.getDate()}日（${WD[d.getDay()]}）</div>
     <button class="primary todayBtn" data-act="todaypick">🍳 今日何作る？</button>
     ${card('plan', '📅', '献立', todays.length ? '今日：' + esc(todays.map(m => m.slot + ' ' + (m.name || (m.kind === 'eatout' ? '外食' : '—'))).join('、')) : '今日の献立はまだありません')}
-    ${card('pantry', '🧊', '在庫', `${state.pantry.filter(isAvail).length}品${soon ? `・期限が近い物 ${soon}品` : ''}`)}
+    ${card('pantry', '🧊', '在庫', `${state.pantry.filter(isAvail).length}品${soon ? `・期限が近い物 ${soon}品` : ''}${expd ? `・期限切れ ${expd}品` : ''}`)}
     ${card('shop', '🛒', '買い出し', remain ? `買う物 ${remain}品` : '買う物はありません')}
     ${card('recipe', '📖', 'レシピ', `${rs.length}品`)}
     <div class="hint" style="text-align:center;margin-top:14px">この画面は ⚙ 設定の「スタート画面」で表示しないようにできます</div>
@@ -626,7 +626,7 @@ function openCatOrder(){
    ========================================================= */
 function todayCandidates(){
   const t = todayStr();
-  const soon = new Set(state.pantry.filter(p => p.exp && isAvail(p) && daysBetween(t, p.exp) <= 3).map(p => p.name));
+  const soon = new Set(state.pantry.filter(isSoon).map(p => p.name));
   const lm = lastMadeMap(), recent = ymd(addDays(today0(), -3));
   return sortedRecipes()
     .map(r => ({ r, miss: missingOf(r), soon: r.items.filter(it => soon.has(it.name)).map(it => it.name),
